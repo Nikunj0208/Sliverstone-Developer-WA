@@ -62,12 +62,14 @@ async function main() {
     await initDatabase();
   }
 
+  const graphVersion = env.metaGraphApiVersion || "v26.0";
+
   // 1. Check template status
-  console.log("\n[1/4] Checking Meta Template: silverstone_invitation (ID: 1409540194136378)...");
+  console.log(`\n[1/4] Checking Meta Template: silverstone_invitation (ID: 1409540194136378) via ${graphVersion}...`);
   let templateStatus = "UNKNOWN";
   try {
     const res = await axios.get(
-      `https://graph.facebook.com/v20.0/1409540194136378`,
+      `https://graph.facebook.com/${graphVersion}/1409540194136378`,
       { headers: { Authorization: `Bearer ${env.metaAccessToken}` } }
     );
     templateStatus = res.data.status;
@@ -225,14 +227,8 @@ async function main() {
   const mediaIdArg = process.argv.find((arg) => arg.startsWith("--media-id="));
   let headerMediaId = mediaIdArg ? mediaIdArg.split("=")[1].trim() : "";
   if (!headerMediaId) {
-    try {
-      headerMediaId = await uploadMedia(bannerPath);
-      console.log(`Header banner uploaded. Media ID: ${headerMediaId}`);
-    } catch (error: any) {
-      console.warn("Notice: Local file access failed, using verified active Meta Media ID:", error.message);
-      headerMediaId = "3319803234894484";
-      console.log(`Active Meta Media ID: ${headerMediaId}`);
-    }
+    headerMediaId = await uploadMedia(bannerPath);
+    console.log(`Header banner uploaded freshly to Meta. Media ID: ${headerMediaId}`);
   } else {
     console.log(`Using provided Meta Media ID: ${headerMediaId}`);
   }
@@ -245,10 +241,72 @@ async function main() {
     inactiveSet = new Set(inactiveRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
   }
 
+  // Ensure output dirs exist early for incremental persistence
+  if (!existsSync("logs")) {
+    await mkdir("logs", { recursive: true });
+  }
+  if (!existsSync("data/broadcasts")) {
+    await mkdir("data/broadcasts", { recursive: true });
+  }
+
+  const istDateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  const dailyDataFile = `data/broadcasts/broadcast-${istDateStr}.json`;
+  const dailyLogFile = `logs/broadcast-${istDateStr}.json`;
+
+  // Build deduplication set from DB + today's existing daily log (unless --allow-resends)
+  const allowResends = process.argv.includes("--allow-resends");
+  const alreadySentSet = new Set<string>();
+  const existingDailyResults: Array<{ phone: string; name?: string; status: "SENT" | "FAILED"; messageId?: string; error?: string }> = [];
+
+  if (existsSync(dailyDataFile)) {
+    try {
+      const existingRaw = await readFile(dailyDataFile, "utf-8");
+      const parsed = JSON.parse(existingRaw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          existingDailyResults.push(item);
+          if (!allowResends && item.phone && item.status === "SENT") {
+            alreadySentSet.add(String(item.phone).replace(/\D/g, ""));
+          }
+        }
+      }
+    } catch {}
+  }
+
+  if (!allowResends) {
+    try {
+      const repo = getAnalyticsRepository();
+      const pool = (repo as any)?.pool;
+      if (pool) {
+        const dbRes = await pool.query(
+          `SELECT DISTINCT REGEXP_REPLACE(wa_id, '\\D', '', 'g') as p FROM contacts`
+        );
+        for (const row of dbRes.rows) {
+          if (row.p) alreadySentSet.add(row.p);
+        }
+      }
+    } catch {}
+  }
+
   // 4. Dispatch Broadcast
-  console.log(`\n[4/4] Starting broadcast to ${targetContacts.length} recipients...`);
+  console.log(`\n[4/4] Starting broadcast to ${targetContacts.length} recipients (${alreadySentSet.size} known in CRM/today dedupe set)...`);
   console.log(`Applying Meta anti-ban pacing: ${(minDelay / 1000).toFixed(1)}s - ${(maxDelay / 1000).toFixed(1)}s randomized interval per message.\n`);
   const results: Array<{ phone: string; name?: string; status: "SENT" | "FAILED"; messageId?: string; error?: string }> = [];
+
+  const persistDailyProgress = async () => {
+    if (istDateStr < "2026-11-01") return;
+    const phoneMap = new Map<string, any>();
+    for (const item of existingDailyResults) {
+      if (item.phone) phoneMap.set(item.phone, item);
+    }
+    for (const item of results) {
+      if (item.phone) phoneMap.set(item.phone, item);
+    }
+    const merged = Array.from(phoneMap.values());
+    const dailySerialized = JSON.stringify(merged, null, 2);
+    await writeFile(dailyDataFile, dailySerialized);
+    await writeFile(dailyLogFile, dailySerialized);
+  };
 
   for (let i = 0; i < targetContacts.length; i++) {
     const contact = targetContacts[i];
@@ -260,9 +318,14 @@ async function main() {
       continue;
     }
 
+    if (!allowResends && alreadySentSet.has(contact.phone)) {
+      console.log(`${progress} -> SKIPPED (Already sent in CRM/today log)`);
+      continue;
+    }
+
     try {
       const response = await axios.post(
-        `https://graph.facebook.com/v20.0/${env.whatsappPhoneNumberId}/messages`,
+        `https://graph.facebook.com/${graphVersion}/${env.whatsappPhoneNumberId}/messages`,
         {
           messaging_product: "whatsapp",
           recipient_type: "individual",
@@ -288,13 +351,15 @@ async function main() {
           headers: {
             Authorization: `Bearer ${env.metaAccessToken}`,
             "Content-Type": "application/json"
-          }
+          },
+          timeout: 15000
         }
       );
 
       const msgId = response.data.messages?.[0]?.id;
       console.log(`${progress} -> SUCCESS (ID: ${msgId})`);
       results.push({ phone: contact.phone, name: contact.name, status: "SENT", messageId: msgId });
+      alreadySentSet.add(contact.phone);
 
       if (msgId) {
         try {
@@ -319,8 +384,16 @@ async function main() {
             const repo = getAnalyticsRepository();
             if (repo) {
               await (repo as any).pool?.query(
-                `UPDATE contacts SET campaign_day = $1, source_detail = COALESCE(source_detail, $2), name = COALESCE(NULLIF($3, ''), name) WHERE id = $4`,
-                [formattedDay, `broadcast-${istToday}.json`, contact.name || null, trackRes.contact_id]
+                `UPDATE contacts
+                 SET campaign_day = $1,
+                     source_detail = COALESCE(source_detail, $2),
+                     name = COALESCE(NULLIF($3, ''), name),
+                     lead_source = COALESCE(lead_source, 'broadcast_invitation'),
+                     last_outbound_at = NOW(),
+                     latest_message_preview = COALESCE(latest_message_preview, $4),
+                     latest_status = 'sent'
+                 WHERE id = $5`,
+                [formattedDay, `broadcast-${istToday}.json`, contact.name || null, "Template: silverstone_invitation", trackRes.contact_id]
               );
             }
           }
@@ -330,25 +403,32 @@ async function main() {
       }
     } catch (err: any) {
       const errMsg = err.response?.data?.error?.message || err.message;
-      const errCode = err.response?.data?.error?.code;
-      console.error(`${progress} -> FAILED: ${errMsg}`);
+      const errCode = Number(err.response?.data?.error?.code || 0);
+      console.error(`${progress} -> FAILED [${errCode || "ERR"}]: ${errMsg}`);
       results.push({ phone: contact.phone, name: contact.name, status: "FAILED", error: errMsg });
 
-      // Automatically blacklist failed / non-existent numbers
-      try {
-        await appendFile(inactivePath, `${contact.phone}\n`);
-        inactiveSet.add(contact.phone);
-      } catch { }
+      const permanentRecipientErrors = new Set([131026, 131030, 131051, 131021]);
+      if (permanentRecipientErrors.has(errCode)) {
+        try {
+          await appendFile(inactivePath, `${contact.phone}\n`);
+          inactiveSet.add(contact.phone);
+        } catch { }
+      }
 
-      // Circuit breaker: halt immediately if rate limit or tier limit is hit
-      if (errCode === 131056 || errCode === 131048 || errCode === 130429) {
-        console.error("\n🚨 [SAFETY HALT] Meta 24-hour tier limit reached!");
-        console.error("Stopping broadcast immediately to protect phone number health.");
+      // Circuit breaker: halt immediately if rate limit, tier limit, auth, or account block is hit
+      if ([131056, 131048, 130429, 131042, 131031, 190, 4].includes(errCode)) {
+        console.error(`\n🚨 [SAFETY HALT] Meta limit/restriction error (${errCode}) reached: ${errMsg}`);
+        console.error("Stopping broadcast immediately and saving progress to protect phone number health.");
+        await persistDailyProgress().catch(() => {});
         break;
       }
     }
 
-    // Pacing delay (configurable, e.g. 30s - 31s)
+    if ((i + 1) % 25 === 0) {
+      await persistDailyProgress().catch(() => {});
+    }
+
+    // Pacing delay
     if (i < targetContacts.length - 1) {
       const delayDiff = Math.max(0, maxDelay - minDelay);
       const delay = minDelay + (delayDiff > 0 ? Math.floor(Math.random() * delayDiff) : 0);
@@ -358,12 +438,6 @@ async function main() {
   }
 
   // Save results log
-  if (!existsSync("logs")) {
-    await mkdir("logs", { recursive: true });
-  }
-  if (!existsSync("data/broadcasts")) {
-    await mkdir("data/broadcasts", { recursive: true });
-  }
   const timestampStr = new Date().toISOString().replace(/[:.]/g, "-");
   const logFile = `logs/broadcast-${timestampStr}.json`;
   const dataFile = `data/broadcasts/broadcast-${timestampStr}.json`;
@@ -373,33 +447,9 @@ async function main() {
   console.log(`\nBroadcast complete! Detailed log saved to: ${logFile} and ${dataFile}`);
 
   // Starting 01 Nov 2026 onwards: maintain unified 1-batch-per-date file
-  const istDateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  await persistDailyProgress();
   if (istDateStr >= "2026-11-01") {
-    const dailyDataFile = `data/broadcasts/broadcast-${istDateStr}.json`;
-    const dailyLogFile = `logs/broadcast-${istDateStr}.json`;
-    let mergedResults = [...results];
-    if (existsSync(dailyDataFile)) {
-      try {
-        const existingRaw = await readFile(dailyDataFile, "utf-8");
-        const existingList = JSON.parse(existingRaw);
-        if (Array.isArray(existingList)) {
-          const phoneMap = new Map<string, any>();
-          for (const item of existingList) {
-            if (item.phone) phoneMap.set(item.phone, item);
-          }
-          for (const item of results) {
-            if (item.phone) phoneMap.set(item.phone, item);
-          }
-          mergedResults = Array.from(phoneMap.values());
-        }
-      } catch (err: any) {
-        console.warn("[DAILY-LOG] Note merging daily broadcast log:", err.message);
-      }
-    }
-    const dailySerialized = JSON.stringify(mergedResults, null, 2);
-    await writeFile(dailyDataFile, dailySerialized);
-    await writeFile(dailyLogFile, dailySerialized);
-    console.log(`[DAILY-BATCH] Unified single date batch for ${istDateStr} updated (${mergedResults.length} total contacts): ${dailyDataFile}`);
+    console.log(`[DAILY-BATCH] Unified single date batch for ${istDateStr} updated: ${dailyDataFile}`);
   }
 
   const sentCount = results.filter((r) => r.status === "SENT").length;

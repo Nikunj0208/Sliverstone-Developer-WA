@@ -520,7 +520,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
 
     const selectQuery = `
       SELECT 
-        c.id, c.wa_id, c.phone, c.name, c.email, c.project_id, c.lead_source, c.source_detail,
+        c.id, c.wa_id, c.phone, c.name, c.email, c.project_id, c.lead_source, c.source_detail, c.campaign_day,
         c.first_seen_at, c.last_activity_at, c.created_at,
         conv.status as conv_status, conv.state as conv_state, conv.unread_count, conv.assigned_agent_id,
         (SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id) as total_messages,
@@ -1905,11 +1905,13 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     // Gather all distinct dates >= 2026-11-01
     const dateBatchDates = new Set<string>();
     dateBatchDates.add(todayIstStr); // Always ensure today is present
-    for (const ds of contactMap.keys()) {
-      if (ds >= "2026-11-01") dateBatchDates.add(ds);
+    for (const [ds, cnt] of contactMap.entries()) {
+      if (ds >= "2026-11-01" && cnt > 0) dateBatchDates.add(ds);
     }
-    for (const ds of metaMap.keys()) {
-      if (ds >= "2026-11-01") dateBatchDates.add(ds);
+    for (const [ds, m] of metaMap.entries()) {
+      if (ds >= "2026-11-01" && Number(m?.sent_count || 0) > 0) {
+        dateBatchDates.add(ds);
+      }
     }
 
     const sortedDates = Array.from(dateBatchDates).sort();

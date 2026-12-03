@@ -1972,8 +1972,11 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
       ? "background: rgba(99, 102, 241, 0.25); border-color: #818cf8; color: #fff; font-weight: 700;"
       : "";
     const label = b.batchName;
-    return `<button class="date-chip" id="chip-batch-${b.batchNumber}" style="${chipStyle}" onclick="selectBatchChip('${b.batchNumber}')" title="${b.formattedDate} • ${b.status} • ${b.count} leads">${label} <span style="font-size: 10px; opacity: 0.85;">(${b.count} leads • ${statusIcon})</span></button>`;
+    return `<button class="date-chip" id="chip-batch-${b.batchNumber}" style="${chipStyle}" data-batch="${b.batchNumber}" onclick="selectBatchChip(this.dataset.batch)" title="${b.formattedDate} • ${b.status} • ${b.count} leads">${label} <span style="font-size: 10px; opacity: 0.85;">(${b.count} leads • ${statusIcon})</span></button>`;
   }).join("\n        ");
+
+  const syncedLeadCount = batches.reduce((acc, b) => acc + (b.status === "COMPLETED" || b.status === "TODAY" ? Number(b.count || 0) : 0), 0);
+  const latestBatchLabel = batches.length > 0 ? batches[batches.length - 1].batchName : "Today";
 
   const content = `
     <!-- Top Header -->
@@ -2001,13 +2004,13 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           <span>🟢 META CLOUD API & CRM DATABASE RECONCILIATION</span>
         </div>
         <div style="font-size: 13px; color: #cbd5e1; margin-top: 3px;">
-          Master Lead List: <strong style="color: #fff; font-size: 15px;">13,742 Total Prospects</strong> &bull; Verified Split: <strong style="color: #34d399;">5,419 Sent (Batches 1–27)</strong> + <strong style="color: #fbbf24;">Today: 01 Nov 2026</strong>
+          Master Lead List: <strong style="color: #fff; font-size: 15px;">13,742 Total Prospects</strong> &bull; Synced in CRM: <strong style="color: #34d399;">${syncedLeadCount.toLocaleString()} Leads</strong> &bull; Latest Batch: <strong style="color: #fbbf24;">${latestBatchLabel}</strong>
         </div>
       </div>
       <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
         <div style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 6px 14px; text-align: center;">
           <div style="font-size: 10px; color: #34d399; font-weight: 700;">WABA HEALTH</div>
-          <div style="font-size: 12px; font-weight: 700; color: #fff;">TIER 2K • GREEN</div>
+          <div style="font-size: 12px; font-weight: 700; color: #fff;">${limitBadge} • ${qualityBadge}</div>
         </div>
         <div style="background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.3); border-radius: 8px; padding: 6px 14px; text-align: center;">
           <div style="font-size: 10px; color: #818cf8; font-weight: 700;">LAST META SYNC</div>
@@ -2281,7 +2284,8 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         try {
           const res = await fetch('/api/batches');
           if (!res.ok) return;
-          const batches = await res.json();
+          const payload = await res.json();
+          const batches = Array.isArray(payload) ? payload : (payload?.batches || []);
           cachedBatches = batches;
           renderDynamicBatchControls(batches);
         } catch (e) {
@@ -2488,7 +2492,15 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           banner.style.display = "inline-flex";
           let labelText = "";
           if (selectedBatch) {
-            labelText += "Batch " + selectedBatch + " (200 Leads)";
+            const matchedBatch = Array.isArray(cachedBatches)
+              ? cachedBatches.find(b => String(b.batchNumber) === String(selectedBatch))
+              : null;
+            if (matchedBatch) {
+              const cnt = matchedBatch.count !== undefined ? matchedBatch.count : 0;
+              labelText += (matchedBatch.batchName || ("Batch " + selectedBatch)) + " (" + Number(cnt).toLocaleString() + " Leads)";
+            } else {
+              labelText += (String(selectedBatch).includes("-") ? selectedBatch : ("Batch " + selectedBatch));
+            }
           }
           if (selectedDate) {
             labelText += (selectedBatch ? " • Date: " : "Date: ") + selectedDate;
