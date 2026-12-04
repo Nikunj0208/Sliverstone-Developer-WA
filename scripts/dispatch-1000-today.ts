@@ -2,7 +2,6 @@ import { spawn, execSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import axios from "axios";
 import { initDatabase, getAnalyticsRepository } from "../src/db/index.js";
-import { syncBroadcastLogsToRepository } from "../src/db/sync-logs.js";
 import { metaInsightsService } from "../src/services/meta-insights-service.js";
 
 function runCommand(cmd: string) {
@@ -25,9 +24,13 @@ function getTodayIstConfig(offset: number, limit: number): DailyBatchConfig {
   return { dateStr, batchName, offset, limit };
 }
 
-// Continuing sequentially after 02 Nov 2026 (#5803 to #7802):
-// Next 1,000 contacts = Contact #7803 to #8802 (offset 7802, limit 1000) in contacts.csv
-export const TODAY_1000_BATCH: DailyBatchConfig = getTodayIstConfig(7802, 1000);
+// Continuing sequentially after 03 Dec 2026 (#7803 to #8802):
+// Next 1,000 contacts = Contact #8803 to #9802 (offset 8802, limit 1000) in contacts.csv
+const offsetArg = process.argv.find((arg) => arg.startsWith("--offset="));
+const limitArg = process.argv.find((arg) => arg.startsWith("--limit="));
+const parsedOffset = offsetArg ? parseInt(offsetArg.split("=")[1], 10) : 8802;
+const parsedLimit = limitArg ? parseInt(limitArg.split("=")[1], 10) : 1000;
+export const TODAY_1000_BATCH: DailyBatchConfig = getTodayIstConfig(parsedOffset, parsedLimit);
 
 async function runDateBatch(batch: DailyBatchConfig, isDryRun: boolean): Promise<void> {
   const startContact = batch.offset + 1;
@@ -46,7 +49,8 @@ async function runDateBatch(batch: DailyBatchConfig, isDryRun: boolean): Promise
     `--offset=${batch.offset}`,
     `--limit=${batch.limit}`,
     "--min-delay=1000",
-    "--max-delay=1500"
+    "--max-delay=1500",
+    "--skip-log-sync"
   ];
   if (isDryRun) {
     args.push("--dry-run");
@@ -78,13 +82,12 @@ async function runDateBatch(batch: DailyBatchConfig, isDryRun: boolean): Promise
   const latestLog = files[files.length - 1];
   console.log(`\n[STEP 1/4] Latest broadcast log: data/broadcasts/${latestLog}`);
 
-  // 2. Direct database sync & consolidate into single date batch
-  console.log("[STEP 2/4] Syncing batch directly to PostgreSQL CRM database...");
+  // 2. Direct database consolidation & Meta insights refresh
+  console.log("[STEP 2/4] Consolidating batch & syncing Meta insights in PostgreSQL CRM...");
   try {
     await initDatabase();
     const repo = getAnalyticsRepository();
     if (repo) {
-      await syncBroadcastLogsToRepository(repo);
       const pool = (repo as any).pool;
       if (pool) {
         await pool.query(
@@ -107,11 +110,10 @@ async function runDateBatch(batch: DailyBatchConfig, isDryRun: boolean): Promise
   }
 
   // 3. Notify local CRM server if running
-  console.log("[STEP 3/4] Refreshing local & Render CRM endpoints...");
+  console.log("[STEP 3/4] Refreshing local Meta insights endpoint...");
   try {
-    await axios.post("http://localhost:3000/api/sync/broadcasts", {}, { timeout: 10000 });
-    await axios.post("http://localhost:3000/api/sync/meta", {}, { timeout: 15000 });
-    console.log("✅ Local CRM synced.");
+    await axios.post("http://localhost:3000/api/sync/meta", {}, { timeout: 20000 });
+    console.log("✅ Local CRM Meta insights synced.");
   } catch (err: any) {
     console.warn("⚠️ Local CRM sync note:", err.message);
   }

@@ -456,22 +456,26 @@ async function main() {
   const failCount = results.filter((r) => r.status === "FAILED").length;
   console.log(`Summary: ${sentCount} sent successfully, ${failCount} failed.`);
 
-  // Direct CRM repository sync
-  try {
-    const repo = getAnalyticsRepository();
-    if (repo) {
-      await syncBroadcastLogsToRepository(repo);
-      console.log("[CRM] Synced new broadcast batch directly into database repository.");
+  // Direct CRM repository sync (skippable when real-time DB tracking already persisted records)
+  if (!process.argv.includes("--skip-log-sync")) {
+    try {
+      const repo = getAnalyticsRepository();
+      if (repo) {
+        await syncBroadcastLogsToRepository(repo);
+        console.log("[CRM] Synced new broadcast batch directly into database repository.");
+      }
+    } catch (err: any) {
+      console.warn("[CRM] Direct sync note:", err.message);
     }
-  } catch (err: any) {
-    console.warn("[CRM] Direct sync note:", err.message);
-  }
 
-  // Auto-notify local dev CRM if running
-  try {
-    await axios.post("http://localhost:3000/api/sync/broadcasts", {}, { timeout: 3000 });
-    console.log("[CRM] Automatically synced new broadcast batch with local CRM database.");
-  } catch { }
+    // Auto-notify local dev CRM if running
+    try {
+      await axios.post("http://localhost:3000/api/sync/broadcasts", {}, { timeout: 3000 });
+      console.log("[CRM] Automatically synced new broadcast batch with local CRM database.");
+    } catch { }
+  } else {
+    console.log("[CRM] Skipped redundant full log resync (real-time PostgreSQL writes already applied).");
+  }
 
   process.exit(0);
 }
