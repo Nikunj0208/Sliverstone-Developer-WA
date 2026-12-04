@@ -2179,9 +2179,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     }
 
     if (query.batch) {
-      conditions.push(`(c.campaign_day ILIKE $${pIdx} OR c.source_detail ILIKE $${pIdx})`);
-      params.push(`%Batch ${query.batch}%`);
-      pIdx++;
+      const bVal = query.batch.trim();
+      const formatted = /^\d{4}-\d{2}-\d{2}$/.test(bVal) ? formatBatchDate(bVal) : bVal;
+      conditions.push(`(c.campaign_day ILIKE $${pIdx} OR c.campaign_day ILIKE $${pIdx + 1} OR c.source_detail ILIKE $${pIdx + 1})`);
+      params.push(`%Batch ${bVal}%`, `%${formatted}%`);
+      pIdx += 2;
     }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";

@@ -10,7 +10,7 @@ export async function syncFromLiveRender(repo: AnalyticsRepository): Promise<{
   try {
     const res = await fetch(`${liveUrl}/api/contacts?limit=100`, {
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(8000)
+      signal: AbortSignal.timeout(35000)
     });
     if (!res.ok) {
       return { synced: false, importedContacts: 0, importedMessages: 0, message: `Status ${res.status}` };

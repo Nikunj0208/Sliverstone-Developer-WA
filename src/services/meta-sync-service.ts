@@ -118,8 +118,8 @@ export class MetaSyncService {
       const templatesUrl = `https://graph.facebook.com/${version}/${wabaId}/message_templates?fields=id,name,language,status,components,category,quality_score&limit=100`;
       const templatesReq = axios.get(templatesUrl, { headers, timeout: 10000 });
 
-      // 5. Template Daily Insights (Clicks, Reads, Replies, Spend)
-      const templateAnalyticsUrl = `https://graph.facebook.com/${version}/${wabaId}?fields=template_analytics.start(${thirtyDaysAgoUnix}).end(${nowUnix}).granularity(DAILY).template_ids([${this.primaryTemplateId}])`;
+      // 5. Template Daily Insights (Clicks, Reads, Replies, Spend) - fetch direct endpoint with limit=100 & paging fallback
+      const templateAnalyticsUrl = `https://graph.facebook.com/${version}/${wabaId}/template_analytics?start=${thirtyDaysAgoUnix}&end=${nowUnix}&granularity=DAILY&template_ids=[${this.primaryTemplateId}]&limit=100`;
       const templateAnalyticsReq = axios.get(templateAnalyticsUrl, { headers, timeout: 12000 }).catch(err => {
         console.warn("[META-SYNC] Template analytics call note:", err.response?.data || err.message);
         return { data: null };
@@ -144,8 +144,23 @@ export class MetaSyncService {
         this.primaryTemplateId = matchedTpl.id;
       }
 
-      // Parse and persist template daily metrics
-      const rawDataPoints = templateAnalyticsRes.data?.template_analytics?.data?.[0]?.data_points || [];
+      // Parse and persist template daily metrics (collect all pages if paginated)
+      const rawDataPoints: any[] = [];
+      let taPage: any = templateAnalyticsRes.data?.template_analytics || templateAnalyticsRes.data;
+      for (let pageCount = 0; pageCount < 5 && taPage; pageCount++) {
+        const pagePoints = taPage?.data?.[0]?.data_points || taPage?.data_points || [];
+        if (Array.isArray(pagePoints)) {
+          rawDataPoints.push(...pagePoints);
+        }
+        const nextUrl = taPage?.paging?.next;
+        if (!nextUrl) break;
+        try {
+          const nextRes = await axios.get(nextUrl, { headers, timeout: 12000 });
+          taPage = nextRes.data;
+        } catch {
+          break;
+        }
+      }
       const parsedMetrics: MetaTemplateDailyMetric[] = [];
 
       for (const dp of rawDataPoints) {
