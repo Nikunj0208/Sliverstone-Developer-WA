@@ -119,7 +119,7 @@ async function runDateBatch(batch: DailyBatchConfig, isDryRun: boolean): Promise
   // 4. Commit to GitHub and push for Render auto-deploy
   console.log("[STEP 4/4] Committing and pushing broadcast logs to GitHub main...");
   try {
-    runCommand("git add data/broadcasts/ logs/ inactive-numbers.txt");
+    runCommand("git add data/broadcasts/ inactive-numbers.txt");
     runCommand(`git commit -m "feat(broadcast): dispatch Date Batch ${batch.batchName} (contacts #${startContact} to #${endContact})"`);
     runCommand("git push origin main");
     console.log(`✅ Pushed ${batch.batchName} to GitHub main!`);
@@ -163,3 +163,4 @@ main().catch((err) => {
   console.error("Fatal dispatch error:", err);
   process.exit(1);
 });
+
