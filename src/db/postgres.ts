@@ -94,10 +94,15 @@ export function getContactBatchName(
   firstSeen?: Date | string | null,
   createdAt?: Date | string | null
 ): string {
-  if (campaignDay && (campaignDay.includes("Nov") || campaignDay.includes("Dec") || campaignDay.match(/\d{4}/))) {
-    return campaignDay;
+  if (
+    campaignDay &&
+    !campaignDay.endsWith(".json") &&
+    !campaignDay.startsWith("broadcast-") &&
+    (campaignDay.includes("Nov") || campaignDay.includes("Dec") || /^\d{2}\s+[A-Za-z]{3}\s+\d{4}$/.test(campaignDay.trim()) || /^Batch\s+\d+$/i.test(campaignDay.trim()))
+  ) {
+    return campaignDay.trim();
   }
-  const sourceStr = sourceDetail || "";
+  const sourceStr = sourceDetail || (campaignDay?.endsWith(".json") ? campaignDay : "") || "";
   const contactIstDate = getIstDateString(firstSeen || createdAt);
 
   if (contactIstDate >= "2026-11-01" || sourceStr.includes("2026-11-01")) {
@@ -214,20 +219,40 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   }
 
   async findContactByWaId(waId: string): Promise<Contact | null> {
+    const cleanDigits = waId.replace(/\D/g, "");
+    const candidates = Array.from(new Set([waId, cleanDigits, cleanDigits ? `+${cleanDigits}` : ""].filter(Boolean)));
     const res: QueryResult<Contact> = await this.pool.query(
-      "SELECT * FROM contacts WHERE wa_id = $1 LIMIT 1",
-      [waId]
+      "SELECT * FROM contacts WHERE wa_id = ANY($1) OR phone = ANY($1) LIMIT 1",
+      [candidates]
     );
-    return res.rows[0] ?? null;
+    if (res.rows[0]) return res.rows[0];
+    if (cleanDigits.length >= 8) {
+      const fuzzy: QueryResult<Contact> = await this.pool.query(
+        "SELECT * FROM contacts WHERE REGEXP_REPLACE(wa_id, '\\D', '', 'g') = $1 OR REGEXP_REPLACE(phone, '\\D', '', 'g') = $1 LIMIT 1",
+        [cleanDigits]
+      );
+      return fuzzy.rows[0] ?? null;
+    }
+    return null;
   }
 
   async findContactByPhone(phone: string): Promise<Contact | null> {
     const normalized = normalizePhoneNumber(phone);
+    const cleanDigits = phone.replace(/\D/g, "");
+    const candidates = Array.from(new Set([normalized, phone, cleanDigits, cleanDigits ? `+${cleanDigits}` : ""].filter(Boolean)));
     const res: QueryResult<Contact> = await this.pool.query(
-      "SELECT * FROM contacts WHERE phone = $1 OR phone = $2 LIMIT 1",
-      [normalized, phone]
+      "SELECT * FROM contacts WHERE phone = ANY($1) OR wa_id = ANY($1) LIMIT 1",
+      [candidates]
     );
-    return res.rows[0] ?? null;
+    if (res.rows[0]) return res.rows[0];
+    if (cleanDigits.length >= 8) {
+      const fuzzy: QueryResult<Contact> = await this.pool.query(
+        "SELECT * FROM contacts WHERE REGEXP_REPLACE(phone, '\\D', '', 'g') = $1 OR REGEXP_REPLACE(wa_id, '\\D', '', 'g') = $1 LIMIT 1",
+        [cleanDigits]
+      );
+      return fuzzy.rows[0] ?? null;
+    }
+    return null;
   }
 
   async createContact(data: Partial<Contact> & { wa_id: string; phone: string }): Promise<Contact> {
@@ -452,10 +477,43 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     if (query.deliveryStatus) {
       const dTarget = query.deliveryStatus.toLowerCase();
       if (dTarget === "delivered") {
-        conditions.push(`EXISTS (
-          SELECT 1 FROM message_status_events mse
-          JOIN messages m ON mse.message_id = m.id
-          WHERE m.contact_id = c.id AND (LOWER(mse.status) = 'delivered' OR LOWER(mse.status) = 'read')
+        conditions.push(`(
+          LOWER(COALESCE(c.latest_status, '')) IN ('delivered', 'read') OR
+          EXISTS (
+            SELECT 1 FROM message_status_events mse
+            JOIN messages m ON mse.message_id = m.id
+            WHERE m.contact_id = c.id AND LOWER(mse.status) IN ('delivered', 'read')
+          ) OR
+          EXISTS (
+            SELECT 1 FROM chat_messages cm WHERE cm.wa_id = c.wa_id AND LOWER(cm.status) IN ('delivered', 'read')
+          )
+        )`);
+      } else if (dTarget === "read") {
+        conditions.push(`(
+          LOWER(COALESCE(c.latest_status, '')) = 'read' OR
+          EXISTS (
+            SELECT 1 FROM message_status_events mse
+            JOIN messages m ON mse.message_id = m.id
+            WHERE m.contact_id = c.id AND LOWER(mse.status) = 'read'
+          ) OR
+          EXISTS (
+            SELECT 1 FROM chat_messages cm WHERE cm.wa_id = c.wa_id AND LOWER(cm.status) = 'read'
+          )
+        )`);
+      } else if (dTarget === "failed") {
+        conditions.push(`(
+          LOWER(COALESCE(c.latest_status, '')) = 'failed' OR
+          EXISTS (
+            SELECT 1 FROM message_status_events mse
+            JOIN messages m ON mse.message_id = m.id
+            WHERE m.contact_id = c.id AND LOWER(mse.status) = 'failed'
+          )
+        )`);
+      } else if (dTarget === "sent") {
+        conditions.push(`(
+          LOWER(COALESCE(c.latest_status, '')) IN ('sent', 'delivered', 'read') OR
+          EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = c.id AND m.direction = 'outbound') OR
+          EXISTS (SELECT 1 FROM chat_messages cm WHERE cm.wa_id = c.wa_id AND cm.direction = 'outbound')
         )`);
       } else {
         conditions.push(`EXISTS (
@@ -468,11 +526,24 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       }
     }
 
+    if (typeof query.unread === "boolean") {
+      if (query.unread) {
+        conditions.push(`(
+          c.unread_count > 0 OR conv.unread_count > 0 OR
+          (conv.last_inbound_at IS NOT NULL AND (conv.last_outbound_at IS NULL OR conv.last_inbound_at > conv.last_outbound_at))
+        )`);
+      } else {
+        conditions.push(`(
+          COALESCE(c.unread_count, 0) = 0 AND COALESCE(conv.unread_count, 0) = 0
+        )`);
+      }
+    }
+
     if (typeof query.replied === "boolean") {
       if (query.replied) {
-        conditions.push(`EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound')`);
+        conditions.push(`(c.last_inbound_at IS NOT NULL OR EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound') OR EXISTS (SELECT 1 FROM chat_messages cm WHERE cm.wa_id = c.wa_id AND cm.direction = 'inbound'))`);
       } else {
-        conditions.push(`NOT EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound')`);
+        conditions.push(`(c.last_inbound_at IS NULL AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound') AND NOT EXISTS (SELECT 1 FROM chat_messages cm WHERE cm.wa_id = c.wa_id AND cm.direction = 'inbound'))`);
       }
     }
 
@@ -490,26 +561,74 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       }
     }
 
-    if (query.search && query.search.trim()) {
-      const term = `%${query.search.trim().toLowerCase()}%`;
-      conditions.push(`(
-        LOWER(c.name) LIKE $${idx} OR
-        LOWER(c.email) LIKE $${idx} OR
-        c.wa_id LIKE $${idx} OR
-        c.phone LIKE $${idx} OR
-        LOWER(c.project_id) LIKE $${idx} OR
-        LOWER(c.lead_source) LIKE $${idx}
+    if (typeof query.planRequested === "boolean" && query.planRequested) {
+      conditions.push(`EXISTS (
+        SELECT 1 FROM conversation_events ce
+        WHERE ce.contact_id = c.id AND ce.event_type IN ('PLANS_REQUESTED', 'PLAN_SENT', 'SQFT_SELECTED', 'BHK_SELECTED')
       )`);
-      values.push(term);
-      idx++;
+    }
+
+    if (typeof query.brochureRequested === "boolean" && query.brochureRequested) {
+      conditions.push(`EXISTS (
+        SELECT 1 FROM conversation_events ce
+        WHERE ce.contact_id = c.id AND ce.event_type IN ('BROCHURE_REQUESTED', 'BROCHURE_SENT')
+      )`);
+    }
+
+    if (typeof query.siteVisitRequested === "boolean" && query.siteVisitRequested) {
+      conditions.push(`EXISTS (
+        SELECT 1 FROM conversation_events ce
+        WHERE ce.contact_id = c.id AND ce.event_type IN ('SITE_VISIT_REQUESTED', 'CALL_REQUESTED', 'CHAT_REQUESTED')
+      )`);
+    }
+
+    if (query.search && query.search.trim()) {
+      const trimmedSearch = query.search.trim();
+      const term = `%${trimmedSearch.toLowerCase()}%`;
+      const digitsOnly = trimmedSearch.replace(/\D/g, "");
+      if (digitsOnly.length >= 3) {
+        conditions.push(`(
+          LOWER(c.name) LIKE $${idx} OR
+          LOWER(c.profile_name) LIKE $${idx} OR
+          LOWER(c.email) LIKE $${idx} OR
+          c.wa_id LIKE $${idx} OR
+          c.phone LIKE $${idx} OR
+          REGEXP_REPLACE(c.phone, '\\D', '', 'g') LIKE $${idx + 1} OR
+          LOWER(c.project_id) LIKE $${idx} OR
+          LOWER(c.lead_source) LIKE $${idx}
+        )`);
+        values.push(term, `%${digitsOnly}%`);
+        idx += 2;
+      } else {
+        conditions.push(`(
+          LOWER(c.name) LIKE $${idx} OR
+          LOWER(c.profile_name) LIKE $${idx} OR
+          LOWER(c.email) LIKE $${idx} OR
+          c.wa_id LIKE $${idx} OR
+          c.phone LIKE $${idx} OR
+          LOWER(c.project_id) LIKE $${idx} OR
+          LOWER(c.lead_source) LIKE $${idx}
+        )`);
+        values.push(term);
+        idx++;
+      }
     }
 
     const whereClause = conditions.join(" AND ");
+    const convJoinSql = `
+      LEFT JOIN LATERAL (
+        SELECT status, state, unread_count, assigned_agent_id, last_inbound_at, last_outbound_at, project_id
+        FROM conversations conv_sub
+        WHERE conv_sub.contact_id = c.id
+        ORDER BY (conv_sub.status = 'OPEN') DESC, conv_sub.opened_at DESC
+        LIMIT 1
+      ) conv ON true
+    `;
 
     const countQuery = `
-      SELECT COUNT(DISTINCT c.id) as count
+      SELECT COUNT(*) as count
       FROM contacts c
-      LEFT JOIN conversations conv ON conv.contact_id = c.id AND conv.status = 'OPEN'
+      ${convJoinSql}
       WHERE ${whereClause}
     `;
     const countRes = await this.pool.query(countQuery, values);
@@ -517,40 +636,79 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
 
     const limit = query.limit || 50;
     const offset = query.offset || 0;
+    const dir = query.sortOrder === "asc" ? "ASC" : "DESC";
+
+    let orderBySql = `COALESCE(c.last_activity_at, c.created_at) DESC`;
+    if (query.sortBy === "newest") {
+      orderBySql = `c.created_at DESC`;
+    } else if (query.sortBy === "oldest") {
+      orderBySql = `c.created_at ASC`;
+    } else if (query.sortBy === "oldest_activity") {
+      orderBySql = `COALESCE(c.last_activity_at, c.created_at) ASC`;
+    } else if (query.sortBy === "newest_reply" || query.sortBy === "last_inbound") {
+      orderBySql = `COALESCE(c.last_inbound_at, conv.last_inbound_at) ${dir} NULLS LAST, COALESCE(c.last_activity_at, c.created_at) DESC`;
+    } else if (query.sortBy === "last_outbound") {
+      orderBySql = `COALESCE(c.last_outbound_at, conv.last_outbound_at) ${dir} NULLS LAST, COALESCE(c.last_activity_at, c.created_at) DESC`;
+    } else if (query.sortBy === "most_messages") {
+      orderBySql = `(SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id) ${dir}, COALESCE(c.last_activity_at, c.created_at) DESC`;
+    } else if (query.sortBy === "most_engagement") {
+      orderBySql = `(
+        CASE WHEN EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = c.id AND ce.event_type IN ('SITE_VISIT_REQUESTED', 'CALL_REQUESTED', 'CHAT_REQUESTED')) THEN 4 ELSE 0 END +
+        CASE WHEN EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = c.id AND ce.event_type IN ('BROCHURE_REQUESTED', 'BROCHURE_SENT', 'PLANS_REQUESTED', 'PLAN_SENT')) THEN 3 ELSE 0 END +
+        CASE WHEN COALESCE(c.last_inbound_at, conv.last_inbound_at) IS NOT NULL THEN 2 ELSE 0 END
+      ) ${dir}, COALESCE(c.last_activity_at, c.created_at) DESC`;
+    }
 
     const selectQuery = `
-      SELECT 
-        c.id, c.wa_id, c.phone, c.name, c.email, c.project_id, c.lead_source, c.source_detail, c.campaign_day,
-        c.first_seen_at, c.last_activity_at, c.created_at,
-        conv.status as conv_status, conv.state as conv_state, conv.unread_count, conv.assigned_agent_id,
-        (SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id) as total_messages,
-        (SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound') as inbound_count,
-        (SELECT COALESCE(m.body_text, CASE WHEN m.button_id IS NOT NULL THEN 'Clicked button: ' || m.button_id WHEN m.list_row_id IS NOT NULL THEN 'Selected: ' || m.list_row_id ELSE '[' || m.message_type || ']' END) FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound' ORDER BY m.created_at DESC LIMIT 1) as last_reply_text,
-        (SELECT m.created_at FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound' ORDER BY m.created_at DESC LIMIT 1) as last_reply_at,
+      WITH paged AS (
+        SELECT
+          c.id, c.wa_id, c.phone, c.name, c.profile_name, c.email,
+          COALESCE(c.project_id, conv.project_id) as effective_project_id,
+          c.lead_source, c.source_detail, c.campaign_day,
+          c.first_seen_at, c.last_activity_at, c.last_inbound_at as contact_last_inbound_at,
+          c.unread_count as contact_unread_count, c.latest_status as contact_latest_status,
+          c.created_at,
+          conv.status as conv_status, conv.state as conv_state,
+          conv.unread_count as conv_unread_count, conv.assigned_agent_id,
+          conv.last_inbound_at as conv_last_inbound_at, conv.last_outbound_at as conv_last_outbound_at
+        FROM contacts c
+        ${convJoinSql}
+        WHERE ${whereClause}
+        ORDER BY ${orderBySql}
+        LIMIT $${idx++} OFFSET $${idx++}
+      )
+      SELECT
+        p.*,
+        (SELECT COUNT(*) FROM messages m WHERE m.contact_id = p.id) as total_messages,
+        (SELECT COUNT(*) FROM messages m WHERE m.contact_id = p.id AND m.direction = 'inbound') as inbound_count,
+        (SELECT COALESCE(m.body_text, CASE WHEN m.button_id IS NOT NULL THEN 'Clicked button: ' || m.button_id WHEN m.list_row_id IS NOT NULL THEN 'Selected: ' || m.list_row_id ELSE '[' || m.message_type || ']' END)
+         FROM messages m WHERE m.contact_id = p.id AND m.direction = 'inbound' ORDER BY m.created_at DESC LIMIT 1) as last_reply_text,
+        (SELECT m.created_at FROM messages m WHERE m.contact_id = p.id AND m.direction = 'inbound' ORDER BY m.created_at DESC LIMIT 1) as last_reply_at,
         COALESCE(
-          (SELECT LOWER(mse.status) 
-           FROM message_status_events mse 
-           JOIN messages m ON mse.message_id = m.id 
-           WHERE m.contact_id = c.id 
-           ORDER BY mse.event_timestamp DESC, mse.received_at DESC 
+          (SELECT LOWER(mse.status)
+           FROM message_status_events mse
+           JOIN messages m ON mse.message_id = m.id
+           WHERE m.contact_id = p.id
+           ORDER BY CASE LOWER(mse.status) WHEN 'read' THEN 4 WHEN 'delivered' THEN 3 WHEN 'sent' THEN 2 WHEN 'failed' THEN 1 ELSE 0 END DESC, mse.event_timestamp DESC
            LIMIT 1),
-          CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = c.id AND m.direction = 'outbound') THEN 'sent' ELSE 'not_sent' END
+          NULLIF(LOWER(p.contact_latest_status), ''),
+          CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = p.id AND m.direction = 'outbound') THEN 'sent' ELSE 'not_sent' END
         ) as latest_delivery_status,
-        (SELECT CASE 
-          WHEN (SELECT LOWER(mse2.status) FROM message_status_events mse2 JOIN messages m2 ON mse2.message_id = m2.id WHERE m2.contact_id = c.id ORDER BY mse2.event_timestamp DESC, mse2.received_at DESC LIMIT 1) = 'read'
-          THEN mse.event_timestamp 
-          ELSE NULL 
-        END FROM message_status_events mse JOIN messages m ON mse.message_id = m.id WHERE m.contact_id = c.id AND LOWER(mse.status) = 'read' ORDER BY mse.event_timestamp DESC LIMIT 1) as seen_at,
-        (SELECT mse.error_code FROM message_status_events mse JOIN messages m ON mse.message_id = m.id WHERE m.contact_id = c.id AND LOWER(mse.status) = 'failed' ORDER BY mse.event_timestamp DESC LIMIT 1) as error_code,
-        (SELECT mse.error_message FROM message_status_events mse JOIN messages m ON mse.message_id = m.id WHERE m.contact_id = c.id AND LOWER(mse.status) = 'failed' ORDER BY mse.event_timestamp DESC LIMIT 1) as error_message,
-        (SELECT m.wa_message_id FROM messages m WHERE m.contact_id = c.id AND m.direction = 'outbound' ORDER BY m.created_at DESC LIMIT 1) as last_wa_message_id,
-        (EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound' AND (m.button_id IS NOT NULL OR m.message_type = 'button_reply' OR m.body_text LIKE 'Clicked button:%')) OR EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = c.id AND ce.event_type = 'BUTTON_CLICKED')) as button_clicked,
-        (SELECT COALESCE(m.button_id, CASE WHEN m.body_text LIKE 'Clicked button:%' THEN REPLACE(m.body_text, 'Clicked button: ', '') ELSE 'More Details' END) FROM messages m WHERE m.contact_id = c.id AND m.direction = 'inbound' AND (m.button_id IS NOT NULL OR m.message_type = 'button_reply' OR m.body_text LIKE 'Clicked button:%') ORDER BY m.created_at DESC LIMIT 1) as last_button_clicked
-      FROM contacts c
-      LEFT JOIN conversations conv ON conv.contact_id = c.id AND conv.status = 'OPEN'
-      WHERE ${whereClause}
-      ORDER BY COALESCE(c.last_activity_at, c.created_at) DESC
-      LIMIT $${idx++} OFFSET $${idx++}
+        (SELECT mse.event_timestamp FROM message_status_events mse JOIN messages m ON mse.message_id = m.id WHERE m.contact_id = p.id AND LOWER(mse.status) = 'read' ORDER BY mse.event_timestamp DESC LIMIT 1) as seen_at,
+        (SELECT mse.error_code FROM message_status_events mse JOIN messages m ON mse.message_id = m.id WHERE m.contact_id = p.id AND LOWER(mse.status) = 'failed' ORDER BY mse.event_timestamp DESC LIMIT 1) as error_code,
+        (SELECT mse.error_message FROM message_status_events mse JOIN messages m ON mse.message_id = m.id WHERE m.contact_id = p.id AND LOWER(mse.status) = 'failed' ORDER BY mse.event_timestamp DESC LIMIT 1) as error_message,
+        (SELECT m.wa_message_id FROM messages m WHERE m.contact_id = p.id AND m.direction = 'outbound' ORDER BY m.created_at DESC LIMIT 1) as last_wa_message_id,
+        (EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = p.id AND m.direction = 'inbound' AND (m.button_id IS NOT NULL OR m.message_type = 'button_reply' OR m.body_text LIKE 'Clicked button:%'))
+         OR EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = p.id AND ce.event_type = 'BUTTON_CLICKED')) as button_clicked,
+        (SELECT COALESCE(m.button_id, CASE WHEN m.body_text LIKE 'Clicked button:%' THEN REPLACE(m.body_text, 'Clicked button: ', '') ELSE 'More Details' END)
+         FROM messages m WHERE m.contact_id = p.id AND m.direction = 'inbound' AND (m.button_id IS NOT NULL OR m.message_type = 'button_reply' OR m.body_text LIKE 'Clicked button:%') ORDER BY m.created_at DESC LIMIT 1) as last_button_clicked,
+        EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = p.id AND ce.event_type IN ('PROJECT_SELECTED', 'VIEW_PROJECTS_CLICKED')) as project_selected,
+        EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = p.id AND ce.event_type IN ('BROCHURE_REQUESTED', 'BROCHURE_SENT')) as brochure_requested,
+        EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = p.id AND ce.event_type IN ('PLANS_REQUESTED', 'PLAN_SENT', 'SQFT_SELECTED', 'BHK_SELECTED')) as plan_requested,
+        EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = p.id AND ce.event_type = 'SITE_VISIT_REQUESTED') as site_visit_requested,
+        EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = p.id AND ce.event_type = 'CALL_REQUESTED') as call_requested,
+        EXISTS (SELECT 1 FROM conversation_events ce WHERE ce.contact_id = p.id AND ce.event_type = 'CHAT_REQUESTED') as chat_requested
+      FROM paged p
     `;
     values.push(limit, offset);
 
@@ -558,8 +716,69 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     const items: ContactListItem[] = res.rows.map((row) => {
       const inboundCount = parseInt(row.inbound_count || "0", 10);
       const totalMessages = parseInt(row.total_messages || "0", 10);
-      const hasReplied = inboundCount > 0;
+      const hasReplied = inboundCount > 0 || Boolean(row.contact_last_inbound_at) || Boolean(row.conv_last_inbound_at);
+      const buttonClicked = Boolean(row.button_clicked);
+      const projectSelected = Boolean(row.project_selected);
+      const brochureRequested = Boolean(row.brochure_requested);
+      const planRequested = Boolean(row.plan_requested);
+      const siteVisitRequested = Boolean(row.site_visit_requested);
+      const callRequested = Boolean(row.call_requested);
+      const chatRequested = Boolean(row.chat_requested);
 
+      const effectiveInboundAt = row.last_reply_at || row.contact_last_inbound_at || row.conv_last_inbound_at || null;
+      const window24hOpen = Boolean(
+        effectiveInboundAt && (Date.now() - new Date(effectiveInboundAt).getTime()) < 24 * 3600 * 1000
+      );
+
+      let latestStatus = String(row.latest_delivery_status || "sent").toLowerCase();
+      if (hasReplied && latestStatus === "sent") {
+        latestStatus = "read";
+      }
+
+      let stepNum = 0;
+      let stepLabel = "Step 0: Lead Registered";
+      if (siteVisitRequested) {
+        stepNum = 7;
+        stepLabel = "Step 7: Site Visit Booked";
+      } else if (callRequested) {
+        stepNum = 7;
+        stepLabel = "Step 7: Call Requested";
+      } else if (chatRequested) {
+        stepNum = 7;
+        stepLabel = "Step 7: Live Chat Handoff";
+      } else if (brochureRequested) {
+        stepNum = 6;
+        stepLabel = "Step 6: Brochure Sent";
+      } else if (planRequested) {
+        stepNum = 5;
+        stepLabel = "Step 5: Floor Plans Viewed";
+      } else if (projectSelected) {
+        stepNum = 4;
+        stepLabel = "Step 4: Project Explored";
+      } else if (buttonClicked) {
+        stepNum = 3;
+        stepLabel = "Step 3: Button Clicked";
+      } else if (hasReplied) {
+        stepNum = 3;
+        stepLabel = "Step 3: Replied to Bot";
+      } else if (latestStatus === "read") {
+        stepNum = 2;
+        stepLabel = "Step 2: Read ✓✓";
+      } else if (latestStatus === "delivered") {
+        stepNum = 2;
+        stepLabel = "Step 2: Delivered ✓✓";
+      } else if (latestStatus === "failed") {
+        stepNum = 2;
+        stepLabel = "Step 2: Failed";
+      } else if (totalMessages > 0) {
+        stepNum = 1;
+        stepLabel = "Step 1: Broadcast Sent";
+      }
+
+      const unreadCount = Math.max(Number(row.conv_unread_count || 0), Number(row.contact_unread_count || 0));
+      const needsReplyFlag = Boolean(
+        row.conv_last_inbound_at && (!row.conv_last_outbound_at || new Date(row.conv_last_inbound_at) > new Date(row.conv_last_outbound_at))
+      );
       const batchName = getContactBatchName(row.campaign_day, row.source_detail, row.first_seen_at, row.created_at);
 
       return {
@@ -567,32 +786,36 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         wa_id: row.wa_id,
         phone: row.phone,
         phoneMasked: maskPhoneNumber(row.phone),
-        name: row.name,
+        name: row.name || row.profile_name,
         email: row.email,
-        project: row.project_id,
+        project: row.effective_project_id || null,
         leadSource: row.lead_source,
         batchName,
-        latestDeliveryStatus: row.latest_delivery_status || "sent",
+        latestDeliveryStatus: latestStatus,
         seenAt: row.seen_at ? new Date(row.seen_at) : null,
         firstSeenAt: row.first_seen_at ? new Date(row.first_seen_at) : (row.created_at ? new Date(row.created_at) : null),
         lastActivityAt: row.last_activity_at ? new Date(row.last_activity_at) : null,
-        lastMessageDirection: null,
-        lastReplyAt: row.last_reply_at ? new Date(row.last_reply_at) : null,
+        lastInboundAt: effectiveInboundAt ? new Date(effectiveInboundAt) : null,
+        window24hOpen,
+        lastMessageDirection: row.last_reply_at && (!row.conv_last_outbound_at || new Date(row.last_reply_at) >= new Date(row.conv_last_outbound_at)) ? "inbound" : "outbound",
+        lastReplyAt: effectiveInboundAt ? new Date(effectiveInboundAt) : null,
         lastReplyText: row.last_reply_text || null,
         lastReplyType: row.last_reply_text ? "text" : null,
-        currentJourneyStep: hasReplied ? "Step 2: Replied to Bot" : (totalMessages > 0 ? "Step 1: Broadcast Sent" : "Step 0: Lead Registered"),
+        currentJourneyStep: stepLabel,
+        currentJourneyStepNumber: stepNum,
         conversationStatus: row.conv_status || null,
         currentState: row.conv_state || null,
-        unread: (row.unread_count || 0) > 0,
-        unreadCount: row.unread_count || 0,
+        unread: unreadCount > 0 || needsReplyFlag,
+        unreadCount,
         assignedAgentId: row.assigned_agent_id || null,
         totalMessages,
         hasReplied,
-        buttonClicked: !!row.button_clicked,
-        lastButtonClicked: row.last_button_clicked || (row.button_clicked ? "More Details" : null),
-        brochureRequested: false,
-        planRequested: false,
-        siteVisitRequested: false,
+        buttonClicked,
+        lastButtonClicked: row.last_button_clicked || (buttonClicked ? "More Details" : null),
+        projectSelected,
+        brochureRequested,
+        planRequested,
+        siteVisitRequested: Boolean(siteVisitRequested || callRequested || chatRequested),
         errorCode: row.error_code || null,
         errorMessage: row.error_message || null,
         lastWaMessageId: row.last_wa_message_id || null
@@ -735,6 +958,36 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       conditions.push(query.unread ? "conv.unread_count > 0" : "conv.unread_count = 0");
     }
 
+    if (typeof query.needsReply === "boolean") {
+      if (query.needsReply) {
+        conditions.push(
+          "conv.status = 'OPEN' AND conv.last_inbound_at IS NOT NULL AND (conv.last_outbound_at IS NULL OR conv.last_inbound_at > conv.last_outbound_at)"
+        );
+      } else {
+        conditions.push(
+          "NOT (conv.status = 'OPEN' AND conv.last_inbound_at IS NOT NULL AND (conv.last_outbound_at IS NULL OR conv.last_inbound_at > conv.last_outbound_at))"
+        );
+      }
+    }
+
+    if (typeof query.replied === "boolean") {
+      if (query.replied) {
+        conditions.push(`EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conv.id AND m.direction = 'inbound')`);
+      } else {
+        conditions.push(`NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conv.id AND m.direction = 'inbound')`);
+      }
+    }
+
+    if (query.dateRange) {
+      if (query.dateRange === "today") {
+        conditions.push("(COALESCE(conv.last_message_at, conv.opened_at) AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date");
+      } else if (query.dateRange === "7d") {
+        conditions.push("COALESCE(conv.last_message_at, conv.opened_at) >= NOW() - INTERVAL '7 DAYS'");
+      } else if (query.dateRange === "30d") {
+        conditions.push("COALESCE(conv.last_message_at, conv.opened_at) >= NOW() - INTERVAL '30 DAYS'");
+      }
+    }
+
     if (query.search && query.search.trim()) {
       const term = `%${query.search.trim().toLowerCase()}%`;
       conditions.push(`(
@@ -742,7 +995,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         c.phone LIKE $${idx} OR
         c.wa_id LIKE $${idx} OR
         LOWER(conv.project_id) LIKE $${idx} OR
-        LOWER(conv.campaign_id) LIKE $${idx}
+        LOWER(conv.campaign_id) LIKE $${idx} OR
+        LOWER(c.latest_message_preview) LIKE $${idx}
       )`);
       values.push(term);
       idx++;
@@ -763,9 +1017,21 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       SELECT 
         conv.id, conv.contact_id, conv.status, conv.state, conv.project_id, conv.unread_count,
         conv.last_message_at, conv.opened_at, conv.last_inbound_at, conv.last_outbound_at,
-        c.name as contact_name, c.phone as contact_phone
+        c.name as contact_name, c.phone as contact_phone, c.wa_id as contact_wa_id,
+        c.latest_message_preview,
+        lm.latest_msg_text,
+        lm.latest_msg_direction
       FROM conversations conv
       LEFT JOIN contacts c ON c.id = conv.contact_id
+      LEFT JOIN LATERAL (
+        SELECT
+          COALESCE(m.body_text, CASE WHEN m.button_id IS NOT NULL THEN 'Clicked: ' || m.button_id WHEN m.list_row_id IS NOT NULL THEN 'Selected: ' || m.list_row_id WHEN m.template_name IS NOT NULL THEN 'Template: ' || m.template_name ELSE '[' || m.message_type || ']' END) as latest_msg_text,
+          m.direction as latest_msg_direction
+        FROM messages m
+        WHERE m.conversation_id = conv.id OR m.contact_id = conv.contact_id
+        ORDER BY m.created_at DESC
+        LIMIT 1
+      ) lm ON true
       WHERE ${whereClause}
       ORDER BY COALESCE(conv.last_message_at, conv.opened_at) DESC
       LIMIT $${idx++} OFFSET $${idx++}
@@ -777,10 +1043,10 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       id: row.id,
       contactId: row.contact_id,
       contactName: row.contact_name,
-      phone: row.contact_phone || "",
-      phoneMasked: maskPhoneNumber(row.contact_phone),
-      latestMessageText: null,
-      latestMessageDirection: null,
+      phone: row.contact_phone || row.contact_wa_id || "",
+      phoneMasked: maskPhoneNumber(row.contact_phone || row.contact_wa_id),
+      latestMessageText: row.latest_msg_text || row.latest_message_preview || null,
+      latestMessageDirection: row.latest_msg_direction || null,
       lastActivityAt: row.last_message_at ? new Date(row.last_message_at) : new Date(row.opened_at),
       project: row.project_id,
       currentState: row.state,
@@ -961,7 +1227,9 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
 
   async listStatusEventsByMessageId(messageId: string): Promise<MessageStatusEvent[]> {
     const res: QueryResult<MessageStatusEvent> = await this.pool.query(
-      "SELECT * FROM message_status_events WHERE message_id = $1 ORDER BY event_timestamp ASC",
+      `SELECT * FROM message_status_events
+       WHERE message_id = $1
+       ORDER BY event_timestamp ASC, CASE LOWER(status) WHEN 'failed' THEN 0 WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'read' THEN 3 ELSE 1 END ASC`,
       [messageId]
     );
     return res.rows;
@@ -970,7 +1238,9 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   async listStatusEventsByMessageIds(messageIds: string[]): Promise<MessageStatusEvent[]> {
     if (messageIds.length === 0) return [];
     const res: QueryResult<MessageStatusEvent> = await this.pool.query(
-      "SELECT * FROM message_status_events WHERE message_id = ANY($1) ORDER BY event_timestamp ASC",
+      `SELECT * FROM message_status_events
+       WHERE message_id = ANY($1)
+       ORDER BY event_timestamp ASC, CASE LOWER(status) WHEN 'failed' THEN 0 WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'read' THEN 3 ELSE 1 END ASC`,
       [messageIds]
     );
     return res.rows;
@@ -978,7 +1248,10 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
 
   async getLatestStatusForMessage(messageId: string): Promise<string | null> {
     const res = await this.pool.query(
-      "SELECT status FROM message_status_events WHERE message_id = $1 ORDER BY event_timestamp DESC LIMIT 1",
+      `SELECT status FROM message_status_events
+       WHERE message_id = $1
+       ORDER BY CASE LOWER(status) WHEN 'read' THEN 4 WHEN 'delivered' THEN 3 WHEN 'sent' THEN 2 WHEN 'failed' THEN 1 ELSE 0 END DESC, event_timestamp DESC
+       LIMIT 1`,
       [messageId]
     );
     return res.rows[0]?.status ?? null;
@@ -992,12 +1265,25 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       event_type: string;
     }
   ): Promise<ConversationEvent> {
+    const eventTime = data.created_at ? new Date(data.created_at) : new Date();
+    const existingRes: QueryResult<ConversationEvent> = await this.pool.query(
+      `SELECT * FROM conversation_events
+       WHERE contact_id = $1 AND event_type = $2
+         AND COALESCE(event_value, '') = COALESCE($3, '')
+         AND ABS(EXTRACT(EPOCH FROM (created_at - $4::timestamptz))) < 3
+       LIMIT 1`,
+      [data.contact_id, data.event_type, data.event_value ?? null, eventTime]
+    );
+    if (existingRes.rows[0]) {
+      return existingRes.rows[0];
+    }
+
     const id = data.id || `ce_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const res: QueryResult<ConversationEvent> = await this.pool.query(
       `INSERT INTO conversation_events (
         id, conversation_id, contact_id, campaign_id, agent_id,
         event_type, event_value, project_id, metadata_json, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
       RETURNING *`,
       [
         id,
@@ -1008,13 +1294,14 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         data.event_type,
         data.event_value ?? null,
         data.project_id ?? null,
-        data.metadata_json ? JSON.stringify(data.metadata_json) : null
+        data.metadata_json ? JSON.stringify(data.metadata_json) : null,
+        eventTime
       ]
     );
 
     await this.pool.query(
-      "UPDATE contacts SET last_activity_at = NOW() WHERE id = $1",
-      [data.contact_id]
+      "UPDATE contacts SET last_activity_at = GREATEST(COALESCE(last_activity_at, $2), $2) WHERE id = $1",
+      [data.contact_id, eventTime]
     );
 
     return res.rows[0];
@@ -1079,23 +1366,31 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   async getOverview(): Promise<AnalyticsOverview> {
     const msgStatsRes = await this.pool.query(`
       SELECT
-        COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE) as messages_today,
-        COUNT(*) FILTER (WHERE direction = 'inbound' AND created_at >= CURRENT_DATE) as replies_today
+        COUNT(*) FILTER (WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date) as messages_today,
+        COUNT(*) FILTER (WHERE direction = 'inbound' AND (created_at AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date) as replies_today,
+        COUNT(DISTINCT contact_id) FILTER (WHERE direction = 'inbound') as replied_contacts
       FROM messages
     `);
 
     const statusStatsRes = await this.pool.query(`
-      WITH latest_statuses AS (
+      WITH latest_events AS (
         SELECT DISTINCT ON (message_id) message_id, LOWER(status) as status
         FROM message_status_events
-        ORDER BY message_id, event_timestamp DESC
+        ORDER BY message_id, CASE LOWER(status) WHEN 'read' THEN 4 WHEN 'delivered' THEN 3 WHEN 'sent' THEN 2 WHEN 'failed' THEN 1 ELSE 0 END DESC, event_timestamp DESC
+      ),
+      outbound_resolved AS (
+        SELECT m.id, COALESCE(le.status, LOWER(cm.status), 'sent') as final_status
+        FROM messages m
+        LEFT JOIN latest_events le ON le.message_id = m.id
+        LEFT JOIN chat_messages cm ON cm.wamid = m.wa_message_id
+        WHERE m.direction = 'outbound'
       )
       SELECT
-        COUNT(*) FILTER (WHERE status = 'sent') as sent,
-        COUNT(*) FILTER (WHERE status = 'delivered') as delivered,
-        COUNT(*) FILTER (WHERE status = 'read') as read,
-        COUNT(*) FILTER (WHERE status = 'failed') as failed
-      FROM latest_statuses
+        COUNT(*) FILTER (WHERE final_status IN ('sent', 'delivered', 'read')) as sent,
+        COUNT(*) FILTER (WHERE final_status IN ('delivered', 'read')) as delivered,
+        COUNT(*) FILTER (WHERE final_status = 'read') as read,
+        COUNT(*) FILTER (WHERE final_status = 'failed') as failed
+      FROM outbound_resolved
     `);
 
     const unreadRes = await this.pool.query(`
@@ -1106,10 +1401,13 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
 
     const eventsRes = await this.pool.query(`
       SELECT
-        COUNT(*) FILTER (WHERE event_type = 'BROCHURE_REQUESTED') as brochures,
-        COUNT(*) FILTER (WHERE event_type = 'PLANS_REQUESTED') as plans,
-        COUNT(*) FILTER (WHERE event_type = 'PROJECT_SELECTED') as selections,
-        COUNT(*) FILTER (WHERE event_type = 'BHK_SELECTED') as bhk
+        COUNT(DISTINCT contact_id) FILTER (WHERE event_type IN ('BROCHURE_REQUESTED', 'BROCHURE_SENT')) as brochures,
+        COUNT(DISTINCT contact_id) FILTER (WHERE event_type = 'BROCHURE_SENT') as brochures_sent,
+        COUNT(DISTINCT contact_id) FILTER (WHERE event_type IN ('PLANS_REQUESTED', 'PLAN_SENT', 'SQFT_SELECTED', 'BHK_SELECTED')) as plans,
+        COUNT(DISTINCT contact_id) FILTER (WHERE event_type = 'PLAN_SENT') as plans_sent,
+        COUNT(DISTINCT contact_id) FILTER (WHERE event_type IN ('PROJECT_SELECTED', 'VIEW_PROJECTS_CLICKED')) as selections,
+        COUNT(DISTINCT contact_id) FILTER (WHERE event_type = 'BHK_SELECTED') as bhk,
+        COUNT(DISTINCT contact_id) FILTER (WHERE event_type IN ('SITE_VISIT_REQUESTED', 'CALL_REQUESTED', 'CHAT_REQUESTED')) as conversions
       FROM conversation_events
     `);
 
@@ -1124,11 +1422,15 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       messagesRead: Number(statusRow.read || 0),
       messagesFailed: Number(statusRow.failed || 0),
       repliesToday: Number(msgRow.replies_today || 0),
+      totalRepliedContacts: Number(msgRow.replied_contacts || 0),
       unreadConversations: Number(unreadRes.rows[0].unread || 0),
       brochuresRequested: Number(eventsRow.brochures || 0),
+      brochuresSent: Number(eventsRow.brochures_sent || 0),
       plansRequested: Number(eventsRow.plans || 0),
+      plansSent: Number(eventsRow.plans_sent || 0),
       projectSelections: Number(eventsRow.selections || 0),
-      bhkSelections: Number(eventsRow.bhk || 0)
+      bhkSelections: Number(eventsRow.bhk || 0),
+      conversionsRequested: Number(eventsRow.conversions || 0)
     };
   }
 
@@ -2066,7 +2368,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     const res = await this.pool.query(
       `UPDATE chat_messages 
        SET 
-         status = $1,
+         status = CASE
+           WHEN status = 'read' AND $1 IN ('sent', 'delivered') THEN 'read'
+           WHEN status = 'delivered' AND $1 = 'sent' THEN 'delivered'
+           ELSE $1
+         END,
          official_timestamp = COALESCE($2, official_timestamp),
          error_code = COALESCE($3, error_code),
          error_title = COALESCE($4, error_title)
@@ -2078,8 +2384,12 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     const row = res.rows[0];
 
     await this.pool.query(
-      `UPDATE contacts SET latest_status = $1 WHERE wa_id = $2`,
-      [status, row.wa_id]
+      `UPDATE contacts SET latest_status = CASE
+         WHEN latest_status = 'read' AND $1 IN ('sent', 'delivered') THEN 'read'
+         WHEN latest_status = 'delivered' AND $1 = 'sent' THEN 'delivered'
+         ELSE $1
+       END WHERE wa_id = $2`,
+      [row.status, row.wa_id]
     );
 
     return {

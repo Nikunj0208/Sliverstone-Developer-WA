@@ -149,8 +149,15 @@ crmRouter.post("/send-text", async (req: Request, res: Response) => {
     try {
       await repo.updateContact(contact.id, {
         last_outbound_at: new Date(),
-        last_activity_at: new Date()
+        last_activity_at: new Date(),
+        unread_count: 0,
+        latest_status: "sent",
+        latest_message_preview: text.trim()
       } as any);
+      const activeConv = await repo.findOpenConversationByContactId(contact.id);
+      if (activeConv) {
+        await repo.acknowledgeConversation(activeConv.id);
+      }
     } catch {}
 
     // Broadcast SSE update
@@ -223,8 +230,15 @@ crmRouter.post("/send-template", async (req: Request, res: Response) => {
     try {
       await repo.updateContact(contact.id, {
         last_outbound_at: new Date(),
-        last_activity_at: new Date()
+        last_activity_at: new Date(),
+        unread_count: 0,
+        latest_status: "sent",
+        latest_message_preview: bodyText
       } as any);
+      const activeConv = await repo.findOpenConversationByContactId(contact.id);
+      if (activeConv) {
+        await repo.acknowledgeConversation(activeConv.id);
+      }
     } catch {}
 
     // Broadcast SSE update

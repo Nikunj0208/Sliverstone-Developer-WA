@@ -197,6 +197,7 @@ export async function routeButtonAction(
     case "MAIN_CHAT":
       console.info("[ACTION] MAIN_CHAT");
       setConversationState(to, "CHAT");
+      analyticsService.recordEventByWaId(to, "CHAT_REQUESTED").catch(() => {});
       return runAction(async () => {
         await dependencies.handleChat(to);
         return true;
@@ -204,6 +205,7 @@ export async function routeButtonAction(
     case "MAIN_CALL":
       console.info("[ACTION] MAIN_CALL");
       setConversationState(to, "CALL");
+      analyticsService.recordEventByWaId(to, "CALL_REQUESTED").catch(() => {});
       return runAction(async () => {
         await dependencies.handleCall(to);
         console.info("[ACTION] CALL HANDLER SUCCESS");
@@ -212,12 +214,14 @@ export async function routeButtonAction(
     case "MAIN_VIEW_PROJECTS":
       console.info("[ACTION] MAIN_VIEW_PROJECTS");
       setConversationState(to, "PROJECT_LIST");
+      analyticsService.recordEventByWaId(to, "VIEW_PROJECTS_CLICKED").catch(() => {});
       return runAction(async () => {
         await dependencies.sendProjectList(to);
         return true;
       });
     case "BOOK_SITE_VISIT":
       console.info("[ACTION] BOOK_SITE_VISIT");
+      analyticsService.recordEventByWaId(to, "SITE_VISIT_REQUESTED").catch(() => {});
       return runAction(() => dependencies.handleSiteVisit(to));
     default:
       return false;

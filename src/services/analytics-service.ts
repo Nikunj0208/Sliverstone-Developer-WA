@@ -379,7 +379,7 @@ export class AnalyticsService {
             direction: "outbound",
             message_type: "template",
             template_name: "silverstone_invitation",
-            template_language: "en_US",
+            template_language: "en",
             body_text: "Silverstone Invitation Broadcast",
             created_at: eventTimestamp
           });
@@ -392,12 +392,25 @@ export class AnalyticsService {
       return null;
     }
 
-    // Update contact activity timestamp in CRM
+    // Rank progression prevents out-of-order webhooks from downgrading read -> delivered -> sent
+    const rankMap: Record<string, number> = { sent: 1, delivered: 2, read: 3, failed: 1 };
+    const currentStatus = String((contact as any)?.latest_status || "sent").toLowerCase();
+    const shouldAdvance =
+      statusLower === "read" ||
+      (statusLower === "delivered" && currentStatus !== "read") ||
+      (statusLower === "failed" && currentStatus !== "read" && currentStatus !== "delivered") ||
+      (rankMap[statusLower] || 0) >= (rankMap[currentStatus] || 0);
+
+    // Update contact activity timestamp & latest_status in CRM
     if (contact) {
-      await repo.updateContact(contact.id, {
+      const contactUpdates: Record<string, unknown> = {
         last_activity_at: eventTimestamp,
         last_seen_at: eventTimestamp
-      });
+      };
+      if (shouldAdvance) {
+        contactUpdates.latest_status = statusLower;
+      }
+      await repo.updateContact(contact.id, contactUpdates as any);
     }
 
     const event = await repo.createStatusEvent({
@@ -409,14 +422,16 @@ export class AnalyticsService {
       error_message: input.errorMessage ?? null
     });
 
-    // Update chat_messages for the Interactive WhatsApp Web Chat Drawer
-    await repo.updateChatMessageStatus(
-      input.messageId,
-      statusLower,
-      eventTimestamp,
-      input.errorCode,
-      input.errorMessage
-    );
+    // Update chat_messages for the Interactive WhatsApp Web Chat Drawer (also fallback insert if absent)
+    if (shouldAdvance || statusLower === "failed") {
+      await repo.updateChatMessageStatus(
+        input.messageId,
+        statusLower,
+        eventTimestamp,
+        input.errorCode,
+        input.errorMessage
+      );
+    }
 
     // Broadcast real-time status update to connected CRM clients & WhatsApp Web drawer
     realtimeHub.broadcast("crm_status_updated", {
@@ -643,7 +658,7 @@ export class AnalyticsService {
    * Masks phone numbers by default and strips internal credentials.
    */
   async exportContacts(format: "json" | "csv" = "json", query: ContactListQuery = {}): Promise<string> {
-    const { contacts } = await this.listContacts({ ...query, limit: 10000, offset: 0 });
+    const { contacts } = await this.listContacts({ limit: 25000, offset: 0, ...query });
 
     const safeContacts = contacts.map((c) => ({
       id: c.id,

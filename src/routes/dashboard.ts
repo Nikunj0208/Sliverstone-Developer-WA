@@ -793,7 +793,57 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
       border-color: #00a884;
     }
 
-    /* Mobile Responsive Optimizations for Phones */
+    /* Responsive Page Grids */
+    html, body {
+      max-width: 100%;
+      overflow-x: hidden;
+    }
+    main, .card, .kpi-card {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .code-text {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .dashboard-split-grid {
+      display: grid;
+      grid-template-columns: 3fr 2fr;
+      gap: 20px;
+    }
+    .dashboard-split-grid > *,
+    .contact360-grid > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .contact360-grid {
+      display: grid;
+      grid-template-columns: 280px 1fr 340px;
+      gap: 20px;
+      flex: 1;
+    }
+    .contact360-center {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-y: auto;
+      height: calc(100vh - 180px);
+      padding-right: 4px;
+      min-width: 0;
+    }
+
+    /* Mobile Responsive Optimizations for Phones & Tablets */
+    @media (max-width: 1024px) {
+      .dashboard-split-grid,
+      .contact360-grid {
+        grid-template-columns: 1fr;
+      }
+      .contact360-center {
+        height: auto;
+        overflow-y: visible;
+        padding-right: 0;
+      }
+    }
     @media (max-width: 768px) {
       header {
         padding: 8px 14px;
@@ -803,22 +853,33 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
         gap: 8px;
       }
       nav {
-        overflow-x: auto;
         width: 100%;
         padding-bottom: 4px;
         display: flex;
-        -webkit-overflow-scrolling: touch;
+        flex-wrap: wrap;
+        gap: 4px;
       }
       nav a {
-        padding: 6px 12px;
-        font-size: 13px;
+        padding: 6px 10px;
+        font-size: 12.5px;
         white-space: nowrap;
       }
       .nav-actions {
-        display: none;
+        width: 100%;
+        justify-content: flex-start;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-bottom: 4px;
+      }
+      .meta-telemetry-pill {
+        display: none !important;
       }
       main {
-        padding: 12px 8px;
+        padding: 12px 10px;
+      }
+      input[type="text"] {
+        width: 100%;
+        max-width: 100%;
       }
       .wa-drawer {
         width: 100vw;
@@ -834,6 +895,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
       }
       .table-container {
         font-size: 12px;
+        max-width: 100%;
       }
     }
   </style>
@@ -850,7 +912,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
       <a href="/duplicates" class="${activeTab === "duplicates" ? "active" : ""}">Duplicate Review</a>
     </nav>
     <div class="nav-actions">
-      <div style="display: inline-flex; align-items: center; gap: 7px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 20px; padding: 4px 12px; font-size: 11px; color: #34d399; font-weight: 600;" title="100% genuine data entry driven strictly by Meta Cloud API and real WhatsApp webhook events">
+      <div class="meta-telemetry-pill" style="display: inline-flex; align-items: center; gap: 7px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 20px; padding: 4px 12px; font-size: 11px; color: #34d399; font-weight: 600;" title="100% genuine data entry driven strictly by Meta Cloud API and real WhatsApp webhook events">
         <span style="width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 6px #10b981; display: inline-block;"></span>
         <span>Data Integrity: 100% Genuine Meta Telemetry</span>
       </div>
@@ -868,7 +930,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
       </span>
       <span style="opacity: 0.95;">Verified Phone: <strong id="topBarDisplayPhone">+91 88667 52222</strong> (Quality: <span id="topBarQuality" style="color: #6ee7b7; font-weight: 700;">GREEN</span> • Status: <span id="topBarStatus" style="color: #38bdf8; font-weight: 700;">CONNECTED</span>)</span>
       <span style="opacity: 0.5;">|</span>
-      <span style="opacity: 0.95;">Messaging Limit: <strong id="topBarLimit">TIER 2K / day</strong></span>
+      <span style="opacity: 0.95;">Messaging Limit: <strong id="topBarLimit">Loading...</strong></span>
       <span style="opacity: 0.5;">|</span>
       <span style="opacity: 0.95;">Approved Templates: <strong id="topBarTemplates">2 Active</strong></span>
     </div>
@@ -1009,7 +1071,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
     async function triggerMetaSync() {
       const btn = document.getElementById("syncMetaNavBtn");
       if (btn) {
-        btn.textContent = "⏳ Syncing with Meta...";
+        btn.textContent = "⏳ Syncing Live Data...";
         btn.disabled = true;
       }
       try {
@@ -1017,15 +1079,20 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
           fetch('/api/sync/meta', { method: 'POST' }),
           fetch('/api/sync/live', { method: 'POST' })
         ]);
-        showToast("✅ Successfully synced official Meta WhatsApp Analytics & live replies!");
+        const liveData = liveRes.ok ? await liveRes.json() : null;
+        const msgSuffix = liveData && liveData.synced
+          ? ' (Synced ' + (liveData.importedMessages || 0) + ' msgs, ' + (liveData.importedStatuses || 0) + ' statuses, ' + (liveData.importedEvents || 0) + ' events)'
+          : '';
+        showToast("✅ Meta Analytics & Live Webhooks synced!" + msgSuffix);
         setTimeout(() => {
           loadTopStatusBar();
           if (typeof fetchOverviewData === "function") fetchOverviewData();
           if (typeof fetchContacts === "function") fetchContacts();
+          if (typeof fetchConvs === "function") fetchConvs();
           if (currentDrawerWaId) openWhatsAppDrawer(currentDrawerWaId);
-        }, 800);
+        }, 600);
       } catch (e) {
-        showToast("Sync finished.");
+        showToast("Sync finished with warnings.", false);
       } finally {
         if (btn) {
           btn.textContent = "⚡ Sync Meta Insights";
@@ -1037,7 +1104,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
     // Load top status bar with verified Meta metrics
     async function loadTopStatusBar() {
       try {
-        const res = await fetch('/api/analytics/meta-insights');
+        const res = await fetch('/api/meta/status');
         if (!res.ok) return;
         const data = await res.json();
         if (data) {
@@ -1109,7 +1176,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
     // Open WhatsApp Web Chat Drawer for a client phone number
     async function openWhatsAppDrawer(waIdOrPhone) {
       if (!waIdOrPhone) return;
-      const cleanWaId = String(waIdOrPhone).replace(/\D/g, "");
+      const cleanWaId = String(waIdOrPhone).replace(/\\D/g, "");
       currentDrawerWaId = cleanWaId;
 
       const backdrop = document.getElementById("waDrawerBackdrop");
@@ -1172,7 +1239,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
     // Renders chat drawer with full details
     function renderWhatsAppDrawer(data) {
       const c = data.contact;
-      const clean = c.wa_id.replace(/\D/g, "");
+      const clean = c.wa_id.replace(/\\D/g, "");
       const formattedPhone = clean.startsWith('91') && clean.length === 12
         ? '+91 ' + clean.slice(2, 7) + ' ' + clean.slice(7)
         : '+' + clean;
@@ -1188,7 +1255,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
       const profileLink = document.getElementById("waDirectContactLink");
       if (profileLink) profileLink.href = '/contacts/' + c.id;
 
-      const rawDigits = (c.wa_id || c.phone || '').replace(/\D/g, "");
+      const rawDigits = (c.wa_id || c.phone || '').replace(/\\D/g, "");
       const waAppBtn = document.getElementById("waDirectWaAppBtn");
       if (waAppBtn) waAppBtn.href = "https://wa.me/" + rawDigits;
       const callBtn = document.getElementById("waDirectCallBtn");
@@ -1406,7 +1473,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
               "Would you like to open direct WhatsApp App to send this message directly to the customer?"
             ].join(String.fromCharCode(10));
             if (confirm(confirmMsg)) {
-              const cleanDigits = (currentDrawerWaId || '').replace(/\D/g, '');
+              const cleanDigits = (currentDrawerWaId || '').replace(/\\D/g, '');
               window.open("https://wa.me/" + cleanDigits + "?text=" + encodeURIComponent(text), "_blank");
               return;
             }
@@ -1496,7 +1563,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
 
       const closedState = document.getElementById("waClosedComposerState");
       if (closedState && closedState.style.display !== "none") {
-        const cleanDigits = (currentDrawerWaId || "").replace(/\D/g, "");
+        const cleanDigits = (currentDrawerWaId || "").replace(/\\D/g, "");
         const confirmMsg = [
           "🔒 24-hr customer care window on Cloud API is closed.",
           "",
@@ -1562,7 +1629,7 @@ function renderDashboardLayout(title: string, activeTab: string, contentHtml: st
           try {
             const data = JSON.parse(e.data);
             if (data && data.message && currentDrawerWaId) {
-              const cleanMsgWaId = String(data.waId || data.message.wa_id).replace(/\D/g, "");
+              const cleanMsgWaId = String(data.waId || data.message.wa_id).replace(/\\D/g, "");
               if (cleanMsgWaId === currentDrawerWaId) {
                 appendMessageBubble(data.message);
                 if (data.message.direction === 'inbound') {
@@ -1627,25 +1694,30 @@ dashboardRouter.get("/", (_req: Request, res: Response) => {
 dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
   const { getAnalyticsRepository } = await import("../db/index.js");
   const repo = getAnalyticsRepository();
-  const overview = await repo.getMetaCampaignOverview();
-  const syncSnapshot = await repo.getLatestMetaSyncSnapshot();
-  const batches = await repo.listBatches();
+  const [overview, dbOverview, syncSnapshot, batches] = await Promise.all([
+    repo.getMetaCampaignOverview(),
+    repo.getOverview(),
+    repo.getLatestMetaSyncSnapshot(),
+    repo.listBatches()
+  ]);
 
   const qualityBadge = syncSnapshot?.qualityRating || "GREEN";
-  const limitBadge = syncSnapshot?.messagingLimit || "TIER_2K";
+  const limitBadge = syncSnapshot?.messagingLimit || "TIER_10K";
   const phoneStatus = syncSnapshot?.phoneStatus || "CONNECTED";
   const lastSynced = syncSnapshot?.syncedAt
     ? new Date(syncSnapshot.syncedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
     : "Live Direct";
 
-  const totalSent = overview.totalSent || 3898;
-  const totalDelivered = overview.totalDelivered || 3486;
-  const deliveryRate = overview.overallDeliveryRatePercent || 89.4;
-  const totalRead = overview.totalRead || 2425;
-  const readRate = overview.overallReadRatePercent || 69.6;
-  const totalClicks = overview.totalButtonClicks || 283;
-  const totalReplied = overview.totalReplied || 390;
-  const totalSpent = Number(overview.totalSpent || 3053.99).toFixed(2);
+  const totalSent = overview.totalSent || dbOverview.messagesSent || 0;
+  const totalDelivered = overview.totalDelivered || dbOverview.messagesDelivered || 0;
+  const deliveryRate = overview.overallDeliveryRatePercent || (totalSent > 0 ? Number(((totalDelivered / totalSent) * 100).toFixed(1)) : 0);
+  const totalRead = overview.totalRead || dbOverview.messagesRead || 0;
+  const readRate = overview.overallReadRatePercent || (totalDelivered > 0 ? Number(((totalRead / totalDelivered) * 100).toFixed(1)) : 0);
+  const totalClicks = overview.totalButtonClicks || 0;
+  const totalReplied = overview.totalReplied || dbOverview.totalRepliedContacts || 0;
+  const totalPlansAndBrochures = (dbOverview.plansRequested || 0) + (dbOverview.brochuresRequested || 0);
+  const totalConversions = dbOverview.conversionsRequested || 0;
+  const totalSpent = Number(overview.totalSpent || 0).toFixed(2);
   const activeBatchesCount = batches.filter(b => b.status === "COMPLETED" || b.status === "TODAY").length;
 
   const content = `
@@ -1759,19 +1831,19 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
         </div>
         <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 14px;">
           <div style="font-size: 11px; color: var(--text-muted); font-weight: 600; text-transform: uppercase;">Step 6: Plans & Brochures</div>
-          <div style="font-size: 22px; font-weight: 700; color: #f472b6; margin: 6px 0;" id="funnelStep6">148</div>
-          <div style="font-size: 11px; color: var(--text-dim);">Floor plans & PDFs delivered</div>
+          <div style="font-size: 22px; font-weight: 700; color: #f472b6; margin: 6px 0;" id="funnelStep6">${totalPlansAndBrochures.toLocaleString()}</div>
+          <div style="font-size: 11px; color: var(--text-dim);">Floor plans & PDFs requested</div>
         </div>
         <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 14px;">
           <div style="font-size: 11px; color: var(--text-muted); font-weight: 600; text-transform: uppercase;">Step 7: Conversions</div>
-          <div style="font-size: 22px; font-weight: 700; color: #a78bfa; margin: 6px 0;" id="funnelStep7">64</div>
+          <div style="font-size: 22px; font-weight: 700; color: #a78bfa; margin: 6px 0;" id="funnelStep7">${totalConversions.toLocaleString()}</div>
           <div style="font-size: 11px; color: var(--text-dim);">Site Visit / Call / Chat</div>
         </div>
       </div>
     </div>
 
     <!-- Official Meta Daily Batches Performance Breakdown & Live Feed -->
-    <div style="display: grid; grid-template-columns: 3fr 2fr; gap: 20px; flex-wrap: wrap;">
+    <div class="dashboard-split-grid">
       <!-- Batches Table -->
       <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 20px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
@@ -1843,11 +1915,13 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
     <script>
       async function fetchOverviewData() {
         try {
-          const [metaRes, repliedRes] = await Promise.all([
+          const [metaRes, ovRes, repliedRes] = await Promise.all([
             fetch('/api/analytics/meta-insights'),
-            fetch('/api/contacts?replied=true')
+            fetch('/api/analytics/overview'),
+            fetch('/api/contacts?replied=true&limit=25&sortBy=newest_reply')
           ]);
           const meta = await metaRes.json();
+          const ov = ovRes.ok ? await ovRes.json() : null;
           const repliedData = await repliedRes.json();
 
           if (meta && typeof meta.totalSent === "number") {
@@ -1869,6 +1943,13 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
             if (Array.isArray(meta.dailyBreakdown) && meta.dailyBreakdown.length > 0) {
               renderBatchesTable(meta.dailyBreakdown);
             }
+          }
+
+          if (ov) {
+            const step6El = document.getElementById("funnelStep6");
+            if (step6El) step6El.textContent = ((ov.plansRequested || 0) + (ov.brochuresRequested || 0)).toLocaleString();
+            const step7El = document.getElementById("funnelStep7");
+            if (step7El) step7El.textContent = (ov.conversionsRequested || 0).toLocaleString();
           }
 
           renderActivity(repliedData.contacts || []);
@@ -1903,25 +1984,26 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
       function renderActivity(contacts) {
         const feed = document.getElementById("liveActivityFeed");
         if (!contacts || contacts.length === 0) {
-          feed.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 20px;">No recent inbound messages.</div>';
+          feed.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 24px;">No inbound replies synced yet. Click <strong>⚡ Sync Meta Insights</strong> above to pull live WhatsApp replies &amp; receipts.</div>';
           return;
         }
 
-        feed.innerHTML = contacts.map(c => {
+        feed.innerHTML = contacts.slice(0, 15).map(c => {
+          const cleanDigits = String(c.wa_id || c.phone || '').replace(/\\D/g, "");
           return '<div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px;">' +
-            '<div style="display: flex; justify-content: space-between; align-items: center;">' +
-              '<strong style="color: #fff; font-size: 13px;">' + (c.name || 'Prospect') + '</strong>' +
-              '<span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #34d399;">' + (c.currentJourneyStep || 'Step 3: Replied') + '</span>' +
+            '<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">' +
+              '<strong style="color: #fff; font-size: 13px;">' + escapeHtml(c.name || 'Prospect') + '</strong>' +
+              '<span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #34d399;">' + escapeHtml(c.currentJourneyStep || 'Step 3: Replied') + '</span>' +
             '</div>' +
-            '<div style="display: flex; align-items: center; gap: 6px;">' +
-              '<span class="code-text" style="color: #38bdf8; font-size: 12px;">+' + c.phone + '</span>' +
-              '<a href="https://wa.me/' + c.phone.replace(/\\D/g, "") + '" target="_blank" style="color: #34d399; font-size: 11px; text-decoration: none; font-weight: 600;">💬 WA</a>' +
+            '<div style="display: flex; align-items: center; gap: 8px;">' +
+              '<span class="code-text" style="color: #38bdf8; font-size: 12px;">+' + cleanDigits + '</span>' +
+              '<button type="button" data-waid="' + cleanDigits + '" onclick="openWhatsAppDrawer(this.dataset.waid)" class="btn" style="padding: 1px 7px; font-size: 11px; background: rgba(16, 185, 129, 0.15); border-color: #10b981; color: #34d399; font-weight: 600;">💬 CRM Chat</button>' +
             '</div>' +
             '<div style="background: rgba(15, 23, 42, 0.6); border-radius: 6px; padding: 8px; font-size: 12px; color: var(--text-main);">' +
-              '💬 Replied: <em>"' + (c.lastReplyText || 'More Details') + '"</em>' +
+              '💬 Replied: <em>"' + escapeHtml(c.lastReplyText || c.lastButtonClicked || 'Engaged') + '"</em>' +
             '</div>' +
             '<div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">' +
-              '<span style="font-size: 11px; color: var(--text-dim);">' + (c.lastActivityAt ? new Date(c.lastActivityAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'Today') + '</span>' +
+              '<span style="font-size: 11px; color: var(--text-dim);">' + (c.lastReplyAt || c.lastActivityAt ? new Date(c.lastReplyAt || c.lastActivityAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'Recent') + '</span>' +
               '<a href="/contacts/' + c.id + '" class="btn btn-primary" style="padding: 2px 8px; font-size: 11px;">View Contact 360 &rarr;</a>' +
             '</div>' +
           '</div>';
@@ -1942,23 +2024,26 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
 dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
   const { getAnalyticsRepository } = await import("../db/index.js");
   const repo = getAnalyticsRepository();
-  const batches = await repo.listBatches();
-  const syncSnapshot = await repo.getLatestMetaSyncSnapshot();
-  const overview = await repo.getMetaCampaignOverview();
+  const [batches, syncSnapshot, overview, contactCountRes] = await Promise.all([
+    repo.listBatches(),
+    repo.getLatestMetaSyncSnapshot(),
+    repo.getMetaCampaignOverview(),
+    repo.listContacts({ limit: 1 })
+  ]);
 
-  const totalSent = overview.totalSent || 3898;
-  const totalDelivered = overview.totalDelivered || 3486;
-  const deliveryRate = overview.overallDeliveryRatePercent || 89.4;
-  const totalRead = overview.totalRead || 2425;
-  const readRate = overview.overallReadRatePercent || 69.6;
-  const totalClicks = overview.totalButtonClicks || 283;
-  const totalReplied = overview.totalReplied || 390;
-  const totalSpent = Number(overview.totalSpent || 3053.99).toFixed(2);
+  const totalSent = overview.totalSent || 0;
+  const totalDelivered = overview.totalDelivered || 0;
+  const deliveryRate = overview.overallDeliveryRatePercent || 0;
+  const totalRead = overview.totalRead || 0;
+  const readRate = overview.overallReadRatePercent || 0;
+  const totalClicks = overview.totalButtonClicks || 0;
+  const totalReplied = overview.totalReplied || 0;
+  const totalSpent = Number(overview.totalSpent || 0).toFixed(2);
   const lastSynced = syncSnapshot?.syncedAt
     ? new Date(syncSnapshot.syncedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
     : "Live Direct";
   const qualityBadge = syncSnapshot?.qualityRating || "GREEN";
-  const limitBadge = syncSnapshot?.messagingLimit || "TIER_2K";
+  const limitBadge = syncSnapshot?.messagingLimit || "TIER_10K";
 
   const batchOptionsHtml = batches.map(b => {
     const statusIcon = b.status === "COMPLETED" ? "✅ Completed" : (b.status === "TODAY" ? "⚡ Running Today" : "⏳ Scheduled");
@@ -1975,7 +2060,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
     return `<button class="date-chip" id="chip-batch-${b.batchNumber}" style="${chipStyle}" data-batch="${b.batchNumber}" onclick="selectBatchChip(this.dataset.batch)" title="${b.formattedDate} • ${b.status} • ${b.count} leads">${label} <span style="font-size: 10px; opacity: 0.85;">(${b.count} leads • ${statusIcon})</span></button>`;
   }).join("\n        ");
 
-  const syncedLeadCount = batches.reduce((acc, b) => acc + (b.status === "COMPLETED" || b.status === "TODAY" ? Number(b.count || 0) : 0), 0);
+  const syncedLeadCount = contactCountRes.total || batches.reduce((acc, b) => acc + (b.status === "COMPLETED" || b.status === "TODAY" ? Number(b.count || 0) : 0), 0);
   const latestBatchLabel = batches.length > 0 ? batches[batches.length - 1].batchName : "Today";
 
   const content = `
@@ -1992,7 +2077,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         <span id="contactCountBadge" class="badge badge-active">Loading leads...</span>
         <button class="btn" onclick="openMetaImportModal()" style="background: rgba(16, 185, 129, 0.15); border-color: #10b981; color: #34d399; font-weight: 600;" title="Upload Meta WhatsApp Manager Message Activity CSV to populate genuine row-level delivery and read timestamps">📥 Import Meta CSV</button>
         <button class="btn btn-primary" onclick="triggerMetaSync()" title="Pull latest verified metrics directly from Meta Graph API">⚡ Sync with Meta</button>
-        <a href="/api/contacts/export?format=csv" class="btn" title="Download filtered contacts CSV with full unmasked phone numbers">📥 Export CSV</a>
+        <a id="contactsExportCsvBtn" href="/api/contacts/export?format=csv" class="btn" title="Download filtered contacts CSV with full unmasked phone numbers">📥 Export CSV</a>
         <button class="btn" onclick="fetchContacts()" title="Refresh List">🔄 Refresh</button>
       </div>
     </div>
@@ -2004,7 +2089,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           <span>🟢 META CLOUD API & CRM DATABASE RECONCILIATION</span>
         </div>
         <div style="font-size: 13px; color: #cbd5e1; margin-top: 3px;">
-          Master Lead List: <strong style="color: #fff; font-size: 15px;">13,742 Total Prospects</strong> &bull; Synced in CRM: <strong style="color: #34d399;">${syncedLeadCount.toLocaleString()} Leads</strong> &bull; Latest Batch: <strong style="color: #fbbf24;">${latestBatchLabel}</strong>
+          Synced CRM Contacts: <strong style="color: #34d399; font-size: 15px;">${syncedLeadCount.toLocaleString()} Prospects</strong> &bull; Active Batches: <strong style="color: #fff;">${batches.length}</strong> &bull; Latest Batch: <strong style="color: #fbbf24;">${latestBatchLabel}</strong>
         </div>
       </div>
       <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
@@ -2025,7 +2110,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
           <span style="font-size: 12px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px;">📦 Filter by Batch:</span>
           <select id="batchFilter" style="padding: 6px 12px; font-size: 12px; border-radius: 6px; background: var(--bg-card); color: #fff; border: 1px solid var(--border-subtle); font-weight: 600;" onchange="onBatchSelect(this.value)">
-            <option value="">All Batches (${batches.length} Batches • 13,742 Leads)</option>
+            <option value="">All Batches (${batches.length} Batches • ${syncedLeadCount.toLocaleString()} Leads)</option>
             ${batchOptionsHtml}
           </select>
           <span style="font-size: 12px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin-left: 8px;">📅 Single Date:</span>
@@ -2098,13 +2183,14 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
     <div class="filter-bar">
       <div class="filter-group">
         <input type="text" id="searchInput" placeholder="Search name, full phone number, wa_id..." oninput="debounceFetchContacts()" />
-        <select id="deliveryStatusFilter" onchange="fetchContacts()">
+        <select id="deliveryStatusFilter" onchange="resetAndFetchContacts()">
           <option value="">All Delivery States</option>
           <option value="read">👁️ Read / Seen (Blue Ticks)</option>
           <option value="delivered">📬 Delivered</option>
-          <option value="sent">📨 Dispatched</option>
+          <option value="sent">📨 Sent (Dispatched)</option>
+          <option value="failed">⚠️ Failed</option>
         </select>
-        <select id="projectFilter" onchange="fetchContacts()">
+        <select id="projectFilter" onchange="resetAndFetchContacts()">
           <option value="">All Projects</option>
           <option value="spring-hill">Spring Hill</option>
           <option value="mahal">Mahal</option>
@@ -2113,7 +2199,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           <option value="elements">Elements</option>
           <option value="villas">Villas</option>
         </select>
-        <select id="leadSourceFilter" onchange="fetchContacts()">
+        <select id="leadSourceFilter" onchange="resetAndFetchContacts()">
           <option value="">All Lead Sources</option>
           <option value="broadcast_invitation">Broadcast Invitation</option>
           <option value="whatsapp_campaign">WhatsApp Campaign</option>
@@ -2122,18 +2208,17 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         </select>
       </div>
       <div class="filter-group">
-        <select id="limitFilter" onchange="fetchContacts()">
+        <select id="limitFilter" onchange="resetAndFetchContacts()">
           <option value="50">50 per page</option>
           <option value="100">100 per page</option>
-          <option value="200">200 per page</option>
+          <option value="200" selected>200 per page</option>
           <option value="500">500 per page</option>
           <option value="1000">1,000 per page</option>
-          <option value="2000" selected>2,000 (Full Daily Batch)</option>
-          <option value="5000">5,000 (All Leads)</option>
         </select>
-        <select id="sortFilter" onchange="fetchContacts()">
+        <select id="sortFilter" onchange="resetAndFetchContacts()">
           <option value="latest_activity">Sort: Latest Activity</option>
           <option value="newest_reply">Sort: Newest Customer Reply</option>
+          <option value="most_engagement">Sort: Highest Journey Step</option>
           <option value="newest">Sort: Newest Lead</option>
           <option value="oldest">Sort: Oldest Lead</option>
           <option value="most_messages">Sort: Most Messages</option>
@@ -2164,6 +2249,15 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
       </table>
     </div>
 
+    <!-- Pagination Bar -->
+    <div id="contactsPaginationBar" style="display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 10px 16px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); flex-wrap: wrap; gap: 10px;">
+      <span id="contactsPageSummary" style="font-size: 12px; color: var(--text-muted);">Loading pagination...</span>
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <button type="button" class="btn" id="contactsPrevBtn" onclick="changeContactsPage(-1)" style="padding: 5px 12px; font-size: 12px;">← Previous</button>
+        <button type="button" class="btn" id="contactsNextBtn" onclick="changeContactsPage(1)" style="padding: 5px 12px; font-size: 12px;">Next →</button>
+      </div>
+    </div>
+
     <!-- Automation Flow Map Modal Dialog -->
     <div class="modal-backdrop" id="journeyModalBackdrop" onclick="closeJourneyModal()">
       <div class="modal-content" style="max-width: 720px;" onclick="event.stopPropagation()">
@@ -2181,6 +2275,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           <div style="text-align: center; padding: 40px; color: var(--text-muted);">Loading journey data...</div>
         </div>
       </div>
+    </div>
     <!-- Meta Activity CSV Importer Modal Dialog -->
     <div class="modal-backdrop" id="metaImportModalBackdrop" onclick="closeMetaImportModal()">
       <div class="modal-content" style="max-width: 680px;" onclick="event.stopPropagation()">
@@ -2231,6 +2326,8 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
       let selectedBatch = "";
       let activeEngagementTab = "";
       let selectedDeliveryStatus = "";
+      let currentOffset = 0;
+      let totalContactsCount = 0;
       let cachedMetaOverview = null;
 
       const BATCH_DATE_MAP = {
@@ -2304,8 +2401,9 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
 
         const bSelect = document.getElementById("batchFilter");
         if (bSelect) {
-          const curVal = bSelect.value;
-          let opts = '<option value="">All Batches (' + batches.length + ' Batches • 13,742 Leads)</option>';
+          const curVal = selectedBatch || bSelect.value;
+          const sumLeads = batches.reduce((acc, b) => acc + Number(b.count || 0), 0);
+          let opts = '<option value="">All Batches (' + batches.length + ' Batches • ' + sumLeads.toLocaleString() + ' Leads)</option>';
           batches.forEach(b => {
             const statusIcon = b.status === "COMPLETED" ? "✅ Completed" : (b.status === "TODAY" ? "⚡ Running Today" : "⏳ Scheduled");
             const label = b.batchName || ('Batch ' + b.batchNumber);
@@ -2315,6 +2413,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           bSelect.innerHTML = opts;
           bSelect.value = curVal;
         }
+        updateDateBanner();
 
         const chipsContainer = document.getElementById("quickBatchChips");
         if (chipsContainer) {
@@ -2397,7 +2496,22 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
 
       function debounceFetchContacts() {
         clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(fetchContacts, 300);
+        debounceTimer = setTimeout(resetAndFetchContacts, 300);
+      }
+
+      function resetAndFetchContacts() {
+        currentOffset = 0;
+        syncUrlParams();
+        fetchContacts();
+      }
+
+      function changeContactsPage(delta) {
+        const limit = parseInt(document.getElementById("limitFilter").value || "200", 10);
+        const nextOffset = currentOffset + delta * limit;
+        if (nextOffset < 0 || (delta > 0 && nextOffset >= totalContactsCount)) return;
+        currentOffset = nextOffset;
+        fetchContacts();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
 
       function selectBatchChip(batchVal) {
@@ -2413,6 +2527,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         const targetChip = batchVal ? document.getElementById("chip-batch-" + batchVal) : document.getElementById("chip-all");
         if (targetChip) targetChip.classList.add("active");
 
+        currentOffset = 0;
         updateDateBanner();
         updateMetaBatchBar();
         syncUrlParams();
@@ -2429,6 +2544,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         const targetChip = batchVal ? document.getElementById("chip-batch-" + batchVal) : document.getElementById("chip-all");
         if (targetChip) targetChip.classList.add("active");
 
+        currentOffset = 0;
         updateDateBanner();
         updateMetaBatchBar();
         syncUrlParams();
@@ -2437,7 +2553,6 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
 
       function onCustomDateSelect(dateVal) {
         selectedDate = dateVal;
-        // Check if date corresponds to a known batch
         selectedBatch = "";
         for (const [b, d] of Object.entries(BATCH_DATE_MAP)) {
           if (d === dateVal) {
@@ -2452,6 +2567,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         const targetChip = selectedBatch ? document.getElementById("chip-batch-" + selectedBatch) : null;
         if (targetChip) targetChip.classList.add("active");
 
+        currentOffset = 0;
         updateDateBanner();
         updateMetaBatchBar();
         syncUrlParams();
@@ -2463,6 +2579,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         selectedBatch = "";
         activeEngagementTab = "";
         selectedDeliveryStatus = "";
+        currentOffset = 0;
 
         const dInput = document.getElementById("dateFilterInput");
         if (dInput) dInput.value = "";
@@ -2547,76 +2664,87 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         if (tab === "read" && dSelect) dSelect.value = "read";
         else if (tab === "delivered" && dSelect) dSelect.value = "delivered";
         else if (tab === "sent" && dSelect) dSelect.value = "sent";
-        else if ((tab === "" || tab === "replied" || tab === "button_clicks") && dSelect) dSelect.value = "";
+        else if (dSelect && tab !== "read" && tab !== "delivered" && tab !== "sent") dSelect.value = "";
 
+        currentOffset = 0;
         syncUrlParams();
         fetchContacts();
       }
 
-      function syncUrlParams() {
-        const params = new URLSearchParams();
-        if (selectedBatch) params.set("batch", selectedBatch);
-        else if (selectedDate) params.set("date", selectedDate);
-        if (activeEngagementTab === "replied") params.set("replied", "true");
-        else if (activeEngagementTab === "button_clicks") params.set("buttonClicks", "true");
-        else if (activeEngagementTab === "read") params.set("deliveryStatus", "read");
-        else if (activeEngagementTab === "delivered") params.set("deliveryStatus", "delivered");
-        else if (activeEngagementTab === "sent") params.set("deliveryStatus", "sent");
-        else if (activeEngagementTab === "unread") params.set("unread", "true");
-        const query = params.toString();
-        const newUrl = window.location.pathname + (query ? "?" + query : "");
-        window.history.replaceState({}, "", newUrl);
-      }
-
-      async function fetchContacts() {
+      function buildContactsFilterParams() {
         const search = document.getElementById("searchInput").value;
         const project = document.getElementById("projectFilter").value;
         const leadSource = document.getElementById("leadSourceFilter").value;
         const deliveryStatus = document.getElementById("deliveryStatusFilter").value;
-        const limit = document.getElementById("limitFilter").value || "200";
-        const sortBy = document.getElementById("sortFilter").value;
 
         const params = new URLSearchParams();
-        if (search) params.append("search", search);
-        if (project) params.append("project", project);
-        if (leadSource) params.append("leadSource", leadSource);
-        if (selectedBatch) params.append("batch", selectedBatch);
-        else if (selectedDate) params.append("date", selectedDate);
+        if (search) params.set("search", search);
+        if (project) params.set("project", project);
+        if (leadSource) params.set("leadSource", leadSource);
+        if (selectedBatch) params.set("batch", selectedBatch);
+        else if (selectedDate) params.set("date", selectedDate);
 
-        if (deliveryStatus) {
-          params.append("deliveryStatus", deliveryStatus);
-        } else if (activeEngagementTab === "read") {
-          params.append("deliveryStatus", "read");
-        } else if (activeEngagementTab === "delivered") {
-          params.append("deliveryStatus", "delivered");
-        } else if (activeEngagementTab === "sent") {
-          params.append("deliveryStatus", "sent");
+        if (deliveryStatus) params.set("deliveryStatus", deliveryStatus);
+        else if (activeEngagementTab === "read") params.set("deliveryStatus", "read");
+        else if (activeEngagementTab === "delivered") params.set("deliveryStatus", "delivered");
+        else if (activeEngagementTab === "sent") params.set("deliveryStatus", "sent");
+
+        if (activeEngagementTab === "button_clicks") params.set("buttonClicks", "true");
+        else if (activeEngagementTab === "replied") params.set("replied", "true");
+        else if (activeEngagementTab === "unread") params.set("unread", "true");
+        else if (activeEngagementTab === "plan") params.set("planRequested", "true");
+        else if (activeEngagementTab === "brochure") params.set("brochureRequested", "true");
+        else if (activeEngagementTab === "site_visit") params.set("siteVisitRequested", "true");
+        return params;
+      }
+
+      function syncUrlParams() {
+        const params = buildContactsFilterParams();
+        const sortBy = document.getElementById("sortFilter")?.value;
+        if (sortBy && sortBy !== "latest_activity") params.set("sortBy", sortBy);
+
+        const query = params.toString();
+        const newUrl = window.location.pathname + (query ? "?" + query : "");
+        window.history.replaceState({}, "", newUrl);
+
+        const exportBtn = document.getElementById("contactsExportCsvBtn");
+        if (exportBtn) {
+          const expParams = buildContactsFilterParams();
+          expParams.set("format", "csv");
+          exportBtn.href = "/api/contacts/export?" + expParams.toString();
         }
+      }
 
-        if (activeEngagementTab === "button_clicks") {
-          params.append("buttonClicks", "true");
-        } else if (activeEngagementTab === "replied") {
-          params.append("replied", "true");
-        } else if (activeEngagementTab === "unread") {
-          params.append("unread", "true");
-        } else if (activeEngagementTab === "plan") {
-          params.append("planRequested", "true");
-        } else if (activeEngagementTab === "brochure") {
-          params.append("brochureRequested", "true");
-        } else if (activeEngagementTab === "site_visit") {
-          params.append("siteVisitRequested", "true");
-        }
-
-        params.append("limit", limit);
+      async function fetchContacts() {
+        const limit = parseInt(document.getElementById("limitFilter").value || "200", 10);
+        const sortBy = document.getElementById("sortFilter").value;
+        const params = buildContactsFilterParams();
+        params.append("limit", String(limit));
+        params.append("offset", String(currentOffset));
         params.append("sortBy", sortBy);
 
         try {
           const res = await fetch('/api/contacts?' + params.toString());
           if (!res.ok) throw new Error("HTTP " + res.status);
           const data = await res.json();
-          renderContacts(data.contacts || []);
+          const contactsList = data.contacts || [];
+          totalContactsCount = Number(data.total || 0);
+          renderContacts(contactsList);
+
+          const startRow = totalContactsCount === 0 ? 0 : currentOffset + 1;
+          const endRow = currentOffset + contactsList.length;
+          const summaryEl = document.getElementById("contactsPageSummary");
+          if (summaryEl) {
+            summaryEl.textContent = totalContactsCount === 0
+              ? "0 matching leads"
+              : "Showing " + startRow.toLocaleString() + "–" + endRow.toLocaleString() + " of " + totalContactsCount.toLocaleString() + " leads";
+          }
+          const prevBtn = document.getElementById("contactsPrevBtn");
+          const nextBtn = document.getElementById("contactsNextBtn");
+          if (prevBtn) prevBtn.disabled = currentOffset <= 0;
+          if (nextBtn) nextBtn.disabled = endRow >= totalContactsCount;
           
-          let countBadgeText = (data.total || 0) + ' Leads';
+          let countBadgeText = totalContactsCount.toLocaleString() + ' Leads';
           if (selectedBatch) {
             countBadgeText += ' (Batch ' + selectedBatch + ' Only)';
           } else if (selectedDate) {
@@ -2660,8 +2788,8 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
 
       function formatFullPhone(phone, wamid, waId) {
         if (!phone) return '<span style="color: var(--text-dim);">—</span>';
-        const clean = phone.replace(/\D/g, '');
-        const targetId = waId || clean;
+        const clean = String(phone).replace(/\\D/g, '');
+        const targetId = String(waId || clean).replace(/\\D/g, '') || clean;
         const display = clean.startsWith('91') && clean.length === 12
           ? '+91 ' + clean.slice(2, 7) + ' ' + clean.slice(7)
           : '+' + clean;
@@ -2801,10 +2929,10 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
               escapeHtml(c.currentJourneyStep || ('Step ' + stepNum + ': Dispatched')) +
             '</span>';
 
-            const targetWaId = (c.waId || c.phone || c.id || '').replace(/\D/g, '') || c.phone || c.id;
+            const targetWaId = String(c.wa_id || c.waId || c.phone || c.id || '').replace(/\\D/g, '') || c.phone || c.id;
             return '<tr class="clickable" data-waid="' + targetWaId + '" onclick="openWhatsAppDrawer(this.dataset.waid)" style="cursor: pointer;" title="Click row or phone to open WhatsApp Web Chat">' +
               '<td style="font-weight: 600; color: #f8fafc;">' + escapeHtml(c.name || 'Unnamed Prospect') + '</td>' +
-              '<td>' + formatFullPhone(c.phone, c.lastWaMessageId, c.waId || c.phone) + '</td>' +
+              '<td>' + formatFullPhone(c.phone, c.lastWaMessageId, targetWaId) + '</td>' +
               '<td>' + batchBadge + '</td>' +
               '<td>' + deliveryBadge + '</td>' +
               '<td>' + replyHtml + '</td>' +
@@ -2827,7 +2955,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
             '</tr>';
           } catch (rowErr) {
             console.error("Error formatting contact row:", rowErr, c);
-            const fallbackId = (c.waId || c.phone || c.id || '').replace(/\D/g, '') || c.phone || c.id;
+            const fallbackId = String(c.wa_id || c.waId || c.phone || c.id || '').replace(/\\D/g, '') || c.phone || c.id;
             return '<tr class="clickable" data-waid="' + fallbackId + '" onclick="openWhatsAppDrawer(this.dataset.waid)">' +
               '<td colspan="10" style="padding: 10px; color: #94a3b8;">Lead: ' + escapeHtml(c.name || c.phone || 'Unknown') + '</td>' +
             '</tr>';
@@ -2957,13 +3085,13 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         const statuses = data.statuses || [];
 
         const displayName = c.name || "Unnamed Prospect";
-        const cleanPhone = c.phone.replace(/\D/g, '');
+        const cleanPhone = String(c.wa_id || c.phone || '').replace(/\\D/g, '');
         const phoneFormatted = cleanPhone.startsWith('91') && cleanPhone.length === 12
           ? '+91 ' + cleanPhone.slice(2, 7) + ' ' + cleanPhone.slice(7)
           : '+' + cleanPhone;
 
         document.getElementById("journeyModalName").textContent = displayName + " — Automation Journey Flow";
-        document.getElementById("journeyModalSub").innerHTML = 'Full Phone: <strong class="code-text" style="color: #38bdf8;">' + phoneFormatted + '</strong> | <a href="https://wa.me/' + cleanPhone + '" target="_blank" style="color: #34d399; font-weight: 600; text-decoration: none;">💬 Chat on WhatsApp</a> | <button type="button" id="journeyModalResendBtn" class="btn" style="padding: 2px 8px; font-size: 11px; background: rgba(16, 185, 129, 0.2); border-color: #10b981; color: #34d399; margin-left: 8px;">🚀 Resend WhatsApp</button>';
+        document.getElementById("journeyModalSub").innerHTML = 'Full Phone: <strong class="code-text" style="color: #38bdf8;">' + phoneFormatted + '</strong> | <button type="button" class="btn" data-waid="' + cleanPhone + '" onclick="openWhatsAppDrawer(this.dataset.waid)" style="padding: 2px 8px; font-size: 11px; background: rgba(16, 185, 129, 0.2); border-color: #10b981; color: #34d399; font-weight: 700; margin-left: 6px;">💬 Open CRM Chat</button> | <a href="/contacts/' + c.id + '" class="btn" style="padding: 2px 8px; font-size: 11px; margin-left: 4px;">👤 Full 360</a> | <button type="button" id="journeyModalResendBtn" class="btn" style="padding: 2px 8px; font-size: 11px; background: rgba(99, 102, 241, 0.2); border-color: #6366f1; color: #a5b4fc; margin-left: 4px;">🚀 Resend</button>';
         const modalResendBtn = document.getElementById("journeyModalResendBtn");
         if (modalResendBtn) {
           modalResendBtn.onclick = function() {
@@ -2971,16 +3099,19 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           };
         }
 
-        // Evaluate Steps
+        // Evaluate Steps chronologically
         const outboundMsg = msgs.find(m => m.direction === 'outbound');
-        const inboundMsg = msgs.find(m => m.direction === 'inbound');
-        const projEv = events.find(e => e.event_type === 'PROJECT_SELECTED');
+        const inboundMsgs = msgs.filter(m => m.direction === 'inbound');
+        const latestInbound = inboundMsgs[inboundMsgs.length - 1];
+        const projEv = events.find(e => e.event_type === 'PROJECT_SELECTED' || e.event_type === 'VIEW_PROJECTS_CLICKED');
         const planEv = events.find(e => e.event_type === 'PLANS_REQUESTED' || e.event_type === 'PLAN_SENT' || e.event_type === 'SQFT_SELECTED' || e.event_type === 'BHK_SELECTED');
         const brochureEv = events.find(e => e.event_type === 'BROCHURE_REQUESTED' || e.event_type === 'BROCHURE_SENT');
         const conversionEv = events.find(e => e.event_type === 'SITE_VISIT_REQUESTED' || e.event_type === 'CALL_REQUESTED' || e.event_type === 'CHAT_REQUESTED');
 
-        const isDelivered = statuses.some(s => s.status.toLowerCase() === 'delivered' || s.status.toLowerCase() === 'read');
-        const isRead = statuses.some(s => s.status.toLowerCase() === 'read');
+        const hasEngaged = inboundMsgs.length > 0 || events.length > 0;
+        const failedEv = statuses.find(s => s.status.toLowerCase() === 'failed');
+        const isDelivered = statuses.some(s => s.status.toLowerCase() === 'delivered' || s.status.toLowerCase() === 'read') || hasEngaged || c.latest_status === 'delivered' || c.latest_status === 'read';
+        const isRead = statuses.some(s => s.status.toLowerCase() === 'read') || hasEngaged || c.latest_status === 'read';
 
         // Step 1: Outbound Broadcast
         const step1Html = '<div class="journey-step completed">' +
@@ -2992,16 +3123,20 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
               '<span style="color: var(--emerald); font-size: 11px; font-weight: 600;">✓ Dispatched</span>' +
             '</div>' +
             '<div style="font-size: 12px; color: var(--text-muted);">' +
-              'Template: <span class="code-text">' + (outboundMsg?.template_name || 'silverstone_invitation') + '</span> sent to +' + c.phone +
-              (outboundMsg ? '<br><span style="font-size: 11px; color: var(--text-dim);">' + new Date(outboundMsg.created_at).toLocaleString() + '</span>' : '') +
-              (outboundMsg?.wa_message_id ? '<br><span class="code-text" style="font-size: 10px; color: #64748b;">WAMID: ' + outboundMsg.wa_message_id + '</span>' : '') +
+              'Template: <span class="code-text">' + escapeHtml(outboundMsg?.template_name || 'silverstone_invitation') + '</span> sent to +' + cleanPhone +
+              (outboundMsg ? '<br><span style="font-size: 11px; color: var(--text-dim);">' + new Date(outboundMsg.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + '</span>' : '') +
+              (outboundMsg?.wa_message_id ? '<br><span class="code-text" style="font-size: 10px; color: #64748b;">WAMID: ' + escapeHtml(outboundMsg.wa_message_id) + '</span>' : '') +
             '</div>' +
           '</div>' +
         '</div>';
 
         // Step 2: Delivery & Read
-        const step2Class = isRead ? 'completed' : (isDelivered ? 'completed' : 'active');
-        const step2Badge = isRead ? '<span style="color: #60a5fa; font-weight: 600;">✓✓ Read by Prospect</span>' : (isDelivered ? '<span style="color: var(--emerald); font-weight: 600;">✓✓ Delivered</span>' : '<span style="color: var(--amber);">● Sent / Pending</span>');
+        const step2Class = isRead || isDelivered ? 'completed' : 'active';
+        const step2Badge = isRead
+          ? '<span style="color: #60a5fa; font-weight: 600;">✓✓ Read by Prospect</span>'
+          : (isDelivered
+            ? '<span style="color: var(--emerald); font-weight: 600;">✓✓ Delivered</span>'
+            : (failedEv ? '<span style="color: var(--rose); font-weight: 600;">✕ Failed (' + escapeHtml(failedEv.error_code || 'Error') + ')</span>' : '<span style="color: var(--amber);">● Sent / Awaiting Meta Receipt</span>'));
         const step2Html = '<div class="journey-step ' + step2Class + '">' +
           '<div class="journey-step-line"></div>' +
           '<div class="journey-step-icon">2</div>' +
@@ -3011,15 +3146,23 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
               step2Badge +
             '</div>' +
             '<div style="font-size: 12px; color: var(--text-muted);">' +
-              (isRead ? 'Customer opened and read the WhatsApp invitation message.' : (isDelivered ? 'Message reached customer device successfully.' : 'Message dispatched to WhatsApp network.')) +
+              (isRead ? 'Customer opened and read the WhatsApp invitation message.' : (isDelivered ? 'Message reached customer WhatsApp device successfully.' : (failedEv ? escapeHtml(failedEv.error_message || 'Delivery failed via Meta.') : 'Message dispatched to WhatsApp network.'))) +
             '</div>' +
           '</div>' +
         '</div>';
 
         // Step 3: Customer Reply
-        const step3Class = inboundMsg ? 'completed' : 'active';
-        const step3Badge = inboundMsg ? '<span style="color: var(--emerald); font-weight: 600;">✓ Replied</span>' : '<span style="color: var(--amber);">⏳ Awaiting Reply</span>';
-        const replyTextVal = inboundMsg ? (inboundMsg.body_text || (inboundMsg.button_id ? 'Tapped button: "' + inboundMsg.button_id + '"' : (inboundMsg.list_row_id ? 'Selected: "' + inboundMsg.list_row_id + '"' : 'Replied'))) : 'No reply received yet from customer.';
+        const step3Class = latestInbound ? 'completed' : 'active';
+        const step3Badge = latestInbound ? '<span style="color: var(--emerald); font-weight: 600;">✓ ' + inboundMsgs.length + ' Inbound Message(s)</span>' : '<span style="color: var(--amber);">⏳ Awaiting Reply</span>';
+        const replyListHtml = inboundMsgs.length > 0
+          ? inboundMsgs.map(m => {
+              const txt = m.body_text || (m.button_id ? 'Clicked button: "' + m.button_id + '"' : (m.list_row_id ? 'Selected: "' + m.list_row_id + '"' : '[' + m.message_type + ']'));
+              return '<div style="padding: 4px 8px; margin-top: 4px; background: rgba(16, 185, 129, 0.08); border-radius: 6px; border-left: 2px solid #10b981;">' +
+                '<div style="color: #e2e8f0;">' + escapeHtml(txt) + '</div>' +
+                '<div style="font-size: 10px; color: var(--text-dim);">' + new Date(m.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + '</div>' +
+              '</div>';
+            }).join('')
+          : 'No reply received yet from customer.';
         const step3Html = '<div class="journey-step ' + step3Class + '">' +
           '<div class="journey-step-line"></div>' +
           '<div class="journey-step-icon">3</div>' +
@@ -3028,10 +3171,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
               '<strong style="color: #f1f5f9; font-size: 13px;">💬 Step 3: Customer Reply & Bot Engagement</strong>' +
               step3Badge +
             '</div>' +
-            '<div style="font-size: 12px; color: #cbd5e1; margin-top: 2px;">' +
-              escapeHtml(replyTextVal) +
-              (inboundMsg ? '<br><span style="font-size: 11px; color: var(--text-dim);">' + new Date(inboundMsg.created_at).toLocaleString() + '</span>' : '') +
-            '</div>' +
+            '<div style="font-size: 12px; color: #cbd5e1; margin-top: 2px;">' + replyListHtml + '</div>' +
           '</div>' +
         '</div>';
 
@@ -3189,6 +3329,12 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
             activeEngagementTab = "unread";
           } else if (urlParams.get("buttonClicks") === "true") {
             activeEngagementTab = "button_clicks";
+          } else if (urlParams.get("planRequested") === "true") {
+            activeEngagementTab = "plan";
+          } else if (urlParams.get("brochureRequested") === "true") {
+            activeEngagementTab = "brochure";
+          } else if (urlParams.get("siteVisitRequested") === "true") {
+            activeEngagementTab = "site_visit";
           } else if (urlParams.get("deliveryStatus")) {
             const st = urlParams.get("deliveryStatus");
             selectedDeliveryStatus = st;
@@ -3207,9 +3353,38 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
             else if (st === "sent") activeEngagementTab = "sent";
           }
 
+          if (urlParams.get("search")) {
+            const sEl = document.getElementById("searchInput");
+            if (sEl) sEl.value = urlParams.get("search");
+          }
+          if (urlParams.get("project")) {
+            const pEl = document.getElementById("projectFilter");
+            if (pEl) pEl.value = urlParams.get("project");
+          }
+          if (urlParams.get("leadSource")) {
+            const lEl = document.getElementById("leadSourceFilter");
+            if (lEl) lEl.value = urlParams.get("leadSource");
+          }
+          if (urlParams.get("sortBy")) {
+            const srtEl = document.getElementById("sortFilter");
+            if (srtEl) srtEl.value = urlParams.get("sortBy");
+          }
+
+          const tabIdMap = {
+            "all": "tab-all",
+            "sent": "tab-sent",
+            "delivered": "tab-delivered",
+            "read": "tab-read",
+            "button_clicks": "tab-button_clicks",
+            "replied": "tab-replied",
+            "unread": "tab-unread",
+            "plan": "tab-plans",
+            "brochure": "tab-brochure",
+            "site_visit": "tab-site"
+          };
           if (activeEngagementTab) {
             document.querySelectorAll(".filter-tab").forEach(el => el.classList.remove("active"));
-            const tabEl = document.getElementById("tab-" + activeEngagementTab);
+            const tabEl = document.getElementById(tabIdMap[activeEngagementTab] || ("tab-" + activeEngagementTab));
             if (tabEl) tabEl.classList.add("active");
 
             const activeCardMap = {
@@ -3230,6 +3405,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           }
 
           updateDateBanner();
+          syncUrlParams();
           fetchMetaStats();
           loadDynamicBatches();
           fetchContacts();
@@ -3295,21 +3471,22 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
           </div>
           <div style="display: flex; gap: 14px; margin-top: 6px; font-size: 13px; color: var(--text-muted); align-items: center; flex-wrap: wrap;">
             <span>WhatsApp: <strong class="code-text" style="font-size: 14px; color: #38bdf8;" id="contactHeaderPhone">—</strong></span>
-            <a id="contactHeaderWaBtn" href="#" target="_blank" class="btn" style="background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.3); color: #34d399; padding: 2px 8px; font-size: 11px; font-weight: 600; text-decoration: none;">💬 Open WhatsApp Chat</a>
+            <button type="button" id="contactHeaderCrmChatBtn" class="btn" style="background: rgba(16, 185, 129, 0.2); border-color: #10b981; color: #34d399; padding: 2px 10px; font-size: 11px; font-weight: 700; cursor: pointer;">💬 Open CRM Chat</button>
+            <a id="contactHeaderWaBtn" href="#" target="_blank" class="btn" style="background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.3); color: #34d399; padding: 2px 8px; font-size: 11px; font-weight: 600; text-decoration: none;">↗ wa.me</a>
             <span>Batch: <strong id="contactHeaderBatch" class="badge" style="background: rgba(99, 102, 241, 0.2); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.4); font-weight: 700;">—</strong></span>
             <span>Project: <strong style="color: #818cf8;" id="contactHeaderProject">—</strong></span>
             <span>Source: <strong id="contactHeaderSource">—</strong></span>
           </div>
         </div>
       </div>
-      <div style="display: flex; gap: 10px;">
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
         <a href="/contacts" class="btn">← Back to Contacts</a>
         <a id="exportConvBtn" href="#" class="btn" target="_blank">Export Chat CSV</a>
       </div>
     </div>
 
     <!-- 3-Pane Grid -->
-    <div style="display: grid; grid-template-columns: 280px 1fr 340px; gap: 20px; flex: 1;">
+    <div class="contact360-grid">
       
       <!-- Left Column: Quick Snapshot & Metrics -->
       <div style="display: flex; flex-direction: column; gap: 16px;">
@@ -3373,7 +3550,7 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
       </div>
 
       <!-- Center Column: Visual Stepper + Conversation Timeline -->
-      <div style="display: flex; flex-direction: column; gap: 16px; overflow-y: auto; height: calc(100vh - 180px); padding-right: 4px;">
+      <div class="contact360-center">
         
         <!-- Top Section: Interactive Automation Flow & Stepper Map -->
         <div class="card" style="background: #0d1527; border: 1px solid #334155; padding: 18px;">
@@ -3402,11 +3579,11 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
               <span>Conversation & Message Log</span>
               <span id="timelineMessageCount" class="badge badge-active">0 items</span>
             </div>
-            <div class="filter-group">
-              <button class="btn btn-primary" style="padding: 4px 8px; font-size: 11px;" onclick="filterTimeline('all')">All</button>
-              <button class="btn" style="padding: 4px 8px; font-size: 11px;" onclick="filterTimeline('messages')">Messages</button>
-              <button class="btn" style="padding: 4px 8px; font-size: 11px;" onclick="filterTimeline('actions')">Actions</button>
-              <button class="btn" style="padding: 4px 8px; font-size: 11px;" onclick="filterTimeline('projects')">Project</button>
+            <div id="timelineFilterBar" class="filter-group" style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-primary" style="padding: 4px 8px; font-size: 11px;" onclick="filterTimeline('all', this)">All</button>
+              <button type="button" class="btn" style="padding: 4px 8px; font-size: 11px;" onclick="filterTimeline('messages', this)">Messages</button>
+              <button type="button" class="btn" style="padding: 4px 8px; font-size: 11px;" onclick="filterTimeline('actions', this)">Actions</button>
+              <button type="button" class="btn" style="padding: 4px 8px; font-size: 11px;" onclick="filterTimeline('projects', this)">Project</button>
             </div>
           </div>
 
@@ -3543,9 +3720,18 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
           statusChip.textContent = "🔵 " + s.status;
         }
 
-        // Export button
-        if (data.conversation) {
-          document.getElementById("exportConvBtn").href = '/api/conversations/' + data.conversation.id + '/export?format=csv';
+        // Wire CRM Chat & Export buttons
+        const crmBtn = document.getElementById("contactHeaderCrmChatBtn");
+        if (crmBtn) {
+          crmBtn.onclick = () => openWhatsAppDrawer(c.phone || c.waId || '');
+        }
+        const exportBtn = document.getElementById("exportConvBtn");
+        if (exportBtn) {
+          if (data.conversation && data.conversation.id) {
+            exportBtn.href = '/api/conversations/' + data.conversation.id + '/export?format=csv';
+          } else {
+            exportBtn.href = '/api/contacts/export?format=csv&search=' + encodeURIComponent(c.phone || '');
+          }
         }
 
         // Snapshot
@@ -3613,7 +3799,7 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
           'Batch 2': { bg: 'rgba(245, 158, 11, 0.2)', text: '#fbbf24', border: 'rgba(245, 158, 11, 0.4)' },
           'Batch 1': { bg: 'rgba(99, 102, 241, 0.2)', text: '#818cf8', border: 'rgba(99, 102, 241, 0.4)' }
         };
-        const bInfo = batchColors[batchBadge] || batchColors['Batch 1'];
+        const bInfo = batchColors[batchBadge] || { bg: 'rgba(16, 185, 129, 0.2)', text: '#34d399', border: 'rgba(16, 185, 129, 0.4)' };
         const bHeaderEl = document.getElementById("contactHeaderBatch");
         if (bHeaderEl) {
           bHeaderEl.textContent = batchBadge;
@@ -3639,19 +3825,21 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
         const statuses = data.statuses || [];
 
         const outboundMsg = msgs.find(m => m.direction === 'outbound');
-        const inboundMsg = msgs.find(m => m.direction === 'inbound');
-        const projEv = events.find(e => e.event_type === 'PROJECT_SELECTED');
+        const inboundMsgs = msgs.filter(m => m.direction === 'inbound');
+        const inboundMsg = inboundMsgs.length > 0 ? inboundMsgs[inboundMsgs.length - 1] : null;
+        const projEv = events.find(e => e.event_type === 'PROJECT_SELECTED' || e.event_type === 'VIEW_PROJECTS_CLICKED');
         const planEv = events.find(e => e.event_type === 'PLANS_REQUESTED' || e.event_type === 'PLAN_SENT' || e.event_type === 'SQFT_SELECTED' || e.event_type === 'BHK_SELECTED');
         const brochureEv = events.find(e => e.event_type === 'BROCHURE_REQUESTED' || e.event_type === 'BROCHURE_SENT');
         const conversionEv = events.find(e => e.event_type === 'SITE_VISIT_REQUESTED' || e.event_type === 'CALL_REQUESTED' || e.event_type === 'CHAT_REQUESTED');
 
-        const isDelivered = statuses.some(s => s.status.toLowerCase() === 'delivered' || s.status.toLowerCase() === 'read');
-        const isRead = statuses.some(s => s.status.toLowerCase() === 'read');
+        const isDelivered = statuses.some(s => (s.status || '').toLowerCase() === 'delivered' || (s.status || '').toLowerCase() === 'read') || ((c.latestStatus || '').toLowerCase() === 'delivered' || (c.latestStatus || '').toLowerCase() === 'read');
+        const isRead = statuses.some(s => (s.status || '').toLowerCase() === 'read') || ((c.latestStatus || '').toLowerCase() === 'read');
+        const hasEngaged = isRead || inboundMsgs.length > 0 || events.length > 0;
 
         // Current Step Badge
         let highestStep = "Step 1: Dispatched";
         if (conversionEv) highestStep = "Step 7: Conversion Action";
-        else if (brochureEv || planEv) highestStep = "Step 5: Layout / Brochure";
+        else if (brochureEv || planEv) highestStep = brochureEv ? "Step 6: Brochure" : "Step 5: Floor Plan";
         else if (projEv) highestStep = "Step 4: Project Explored";
         else if (inboundMsg) highestStep = "Step 3: Replied";
         else if (isRead) highestStep = "Step 2: Read";
@@ -3668,16 +3856,16 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
               '<span style="color: var(--emerald); font-size: 11px; font-weight: 600;">✓ Dispatched</span>' +
             '</div>' +
             '<div style="font-size: 12px; color: var(--text-muted);">' +
-              'Template: <span class="code-text">' + (outboundMsg?.template_name || 'silverstone_invitation') + '</span> sent to +' + c.phone +
+              'Template: <span class="code-text">' + escapeHtml(outboundMsg?.template_name || 'silverstone_invitation') + '</span> sent to +' + escapeHtml(String(c.phone || '').replace(/\\D/g, '')) +
               (outboundMsg ? ' on ' + formatExplicitDateTime(outboundMsg.created_at) : '') +
-              (outboundMsg?.wa_message_id ? '<br><span class="code-text" style="font-size: 10px; color: #64748b;">WAMID: ' + outboundMsg.wa_message_id + '</span>' : '') +
+              (outboundMsg?.wa_message_id ? '<br><span class="code-text" style="font-size: 10px; color: #64748b;">WAMID: ' + escapeHtml(outboundMsg.wa_message_id) + '</span>' : '') +
             '</div>' +
           '</div>' +
         '</div>';
 
         // Step 2
-        const s2Class = isRead ? 'completed' : (isDelivered ? 'completed' : 'active');
-        const s2Badge = isRead ? '<span style="color: #60a5fa; font-weight: 600;">✓✓ Read by Prospect</span>' : (isDelivered ? '<span style="color: var(--emerald); font-weight: 600;">✓✓ Delivered</span>' : '<span style="color: var(--amber);">● Sent / Pending</span>');
+        const s2Class = (hasEngaged || isDelivered) ? 'completed' : 'active';
+        const s2Badge = hasEngaged ? '<span style="color: #60a5fa; font-weight: 600;">✓✓ ' + (isRead ? 'Read by Prospect' : 'Read & Interacted') + '</span>' : (isDelivered ? '<span style="color: var(--emerald); font-weight: 600;">✓✓ Delivered</span>' : '<span style="color: var(--amber);">● Sent / Pending</span>');
         const s2 = '<div class="journey-step ' + s2Class + '">' +
           '<div class="journey-step-line"></div>' +
           '<div class="journey-step-icon">2</div>' +
@@ -3687,15 +3875,23 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
               s2Badge +
             '</div>' +
             '<div style="font-size: 12px; color: var(--text-muted);">' +
-              (isRead ? 'Customer opened and read the invitation on WhatsApp.' : (isDelivered ? 'Invitation delivered to customer device.' : 'Message dispatched to recipient.')) +
+              (hasEngaged ? 'Customer opened and interacted with the invitation on WhatsApp.' : (isDelivered ? 'Invitation delivered to customer device.' : 'Message dispatched to recipient.')) +
             '</div>' +
           '</div>' +
         '</div>';
 
         // Step 3
         const s3Class = inboundMsg ? 'completed' : 'active';
-        const s3Badge = inboundMsg ? '<span style="color: var(--emerald); font-weight: 600;">✓ Replied</span>' : '<span style="color: var(--amber);">⏳ Awaiting Reply</span>';
-        const replyVal = inboundMsg ? (inboundMsg.body_text || (inboundMsg.button_id ? 'Clicked button: "' + inboundMsg.button_id + '"' : (inboundMsg.list_row_id ? 'Selected: "' + inboundMsg.list_row_id + '"' : 'Replied'))) : 'No reply received yet from customer.';
+        const s3Badge = inboundMsg ? '<span style="color: var(--emerald); font-weight: 600;">✓ Replied (' + inboundMsgs.length + ' msg' + (inboundMsgs.length > 1 ? 's' : '') + ')</span>' : '<span style="color: var(--amber);">⏳ Awaiting Reply</span>';
+        const repliesHtml = inboundMsgs.length > 0
+          ? inboundMsgs.slice(-5).map(m => {
+              const txt = m.body_text || (m.button_id ? 'Clicked button: "' + m.button_id + '"' : (m.list_row_id ? 'Selected: "' + m.list_row_id + '"' : 'Replied'));
+              return '<div style="margin-top: 4px; padding: 6px 8px; background: rgba(16, 185, 129, 0.08); border-left: 2px solid #10b981; border-radius: 4px;">' +
+                '<div style="color: #e2e8f0;">' + escapeHtml(txt) + '</div>' +
+                '<div style="font-size: 10.5px; color: var(--text-dim);">' + formatExplicitDateTime(m.created_at) + '</div>' +
+              '</div>';
+            }).join('')
+          : 'No reply received yet from customer.';
         const s3 = '<div class="journey-step ' + s3Class + '">' +
           '<div class="journey-step-line"></div>' +
           '<div class="journey-step-icon">3</div>' +
@@ -3704,10 +3900,7 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
               '<strong style="color: #f1f5f9; font-size: 13px;">💬 Step 3: Customer Reply & Bot Engagement</strong>' +
               s3Badge +
             '</div>' +
-            '<div style="font-size: 12px; color: #cbd5e1;">' +
-              escapeHtml(replyVal) +
-              (inboundMsg ? '<br><span style="font-size: 11px; color: var(--text-dim);">' + formatExplicitDateTime(inboundMsg.created_at) + '</span>' : '') +
-            '</div>' +
+            '<div style="font-size: 12px; color: #cbd5e1;">' + repliesHtml + '</div>' +
           '</div>' +
         '</div>';
 
@@ -3798,8 +3991,10 @@ dashboardRouter.get("/contacts/:contactId", (req: Request, res: Response) => {
         document.getElementById("pageJourneyStepperArea").innerHTML = s1 + s2 + s3 + s4 + s5 + s6 + s7;
       }
 
-      function filterTimeline(filter) {
+      function filterTimeline(filter, btnEl) {
         activeTimelineFilter = filter;
+        document.querySelectorAll('#timelineFilterBar button').forEach(b => b.classList.remove('btn-primary'));
+        if (btnEl) btnEl.classList.add('btn-primary');
         renderTimeline();
       }
 
@@ -3992,19 +4187,19 @@ dashboardRouter.get("/conversations", (_req: Request, res: Response) => {
 
     <!-- Filters -->
     <div class="filter-bar">
-      <div class="filter-group">
+      <div class="filter-group" style="display: flex; gap: 10px; flex-wrap: wrap; width: 100%;">
         <input type="text" id="convSearchInput" placeholder="Search contact, phone, message text..." oninput="debounceFetchConvs()" />
-        <select id="convNeedsReplyFilter" onchange="fetchConvs()">
+        <select id="convNeedsReplyFilter" onchange="fetchConvs(1)">
           <option value="">All Reply States</option>
           <option value="true">🟡 Needs Reply (Customer Pending)</option>
           <option value="false">Replied / Business Responded</option>
         </select>
-        <select id="convUnreadFilter" onchange="fetchConvs()">
+        <select id="convUnreadFilter" onchange="fetchConvs(1)">
           <option value="">All Read States</option>
           <option value="true">Unread (CRM)</option>
           <option value="false">Acknowledged</option>
         </select>
-        <select id="convStatusFilter" onchange="fetchConvs()">
+        <select id="convStatusFilter" onchange="fetchConvs(1)">
           <option value="">All Statuses</option>
           <option value="OPEN">Open</option>
           <option value="CLOSED">Closed</option>
@@ -4033,15 +4228,25 @@ dashboardRouter.get("/conversations", (_req: Request, res: Response) => {
         </tbody>
       </table>
     </div>
+    <div id="convPaginationBar" style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; flex-wrap: wrap; gap: 10px;">
+      <span id="convPageInfo" style="font-size: 12.5px; color: var(--text-muted);">Showing page 1</span>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" id="convPrevBtn" class="btn" onclick="fetchConvs(currentConvPage - 1)" disabled>← Prev</button>
+        <button type="button" id="convNextBtn" class="btn" onclick="fetchConvs(currentConvPage + 1)" disabled>Next →</button>
+      </div>
+    </div>
 
     <script>
       let convTimer;
+      let currentConvPage = 1;
+      const CONV_PAGE_LIMIT = 50;
       function debounceFetchConvs() {
         clearTimeout(convTimer);
-        convTimer = setTimeout(fetchConvs, 300);
+        convTimer = setTimeout(() => fetchConvs(1), 300);
       }
 
-      async function fetchConvs() {
+      async function fetchConvs(page) {
+        currentConvPage = Math.max(1, page || 1);
         const search = document.getElementById("convSearchInput").value;
         const needsReply = document.getElementById("convNeedsReplyFilter").value;
         const unread = document.getElementById("convUnreadFilter").value;
@@ -4052,12 +4257,22 @@ dashboardRouter.get("/conversations", (_req: Request, res: Response) => {
         if (needsReply) params.append("needsReply", needsReply);
         if (unread) params.append("unread", unread);
         if (status) params.append("status", status);
+        params.append("limit", String(CONV_PAGE_LIMIT));
+        params.append("offset", String((currentConvPage - 1) * CONV_PAGE_LIMIT));
 
         try {
           const res = await fetch('/api/conversations?' + params.toString());
           const data = await res.json();
-          renderConvs(data.conversations || []);
-          document.getElementById("convCountBadge").textContent = (data.total || 0) + ' Sessions';
+          const list = data.conversations || [];
+          const total = data.total || 0;
+          const totalPages = Math.max(1, Math.ceil(total / CONV_PAGE_LIMIT));
+          renderConvs(list);
+          document.getElementById("convCountBadge").textContent = total.toLocaleString() + ' Sessions';
+          const startIdx = total === 0 ? 0 : (currentConvPage - 1) * CONV_PAGE_LIMIT + 1;
+          const endIdx = (currentConvPage - 1) * CONV_PAGE_LIMIT + list.length;
+          document.getElementById("convPageInfo").textContent = 'Showing ' + startIdx + '–' + endIdx + ' of ' + total.toLocaleString() + ' sessions (Page ' + currentConvPage + ' of ' + totalPages + ')';
+          document.getElementById("convPrevBtn").disabled = currentConvPage <= 1;
+          document.getElementById("convNextBtn").disabled = currentConvPage >= totalPages;
         } catch (e) {
           console.error("Failed to load conversations", e);
         }
@@ -4106,21 +4321,23 @@ dashboardRouter.get("/conversations", (_req: Request, res: Response) => {
             ? '<span class="badge badge-active">🟢 OPEN</span>'
             : '<span class="badge badge-closed">🔵 CLOSED</span>';
 
+          const dirIcon = c.latestMessageDirection === 'inbound' ? '📥 ' : (c.latestMessageDirection === 'outbound' ? '📤 ' : '');
+
           return '<tr class="clickable" data-phone="' + escapeHtml(c.phone || c.contactPhone || '') + '" onclick="openWhatsAppDrawer(this.dataset.phone)" title="Tap to open WhatsApp chat">' +
-            '<td style="font-weight: 600; color: #f8fafc;">' + (c.contactName || 'Unnamed Prospect') + '</td>' +
+            '<td style="font-weight: 600; color: #f8fafc;">' + escapeHtml(c.contactName || 'Unnamed Prospect') + '</td>' +
             '<td>' + formatFullPhone(c.phone || c.contactPhone || c.phoneMasked) + '</td>' +
-            '<td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + escapeHtml(c.latestMessageText || '—') + '</td>' +
+            '<td style="max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + dirIcon + escapeHtml(c.latestMessageText || '—') + '</td>' +
             '<td>' + formatDateTime(c.lastActivityAt) + '</td>' +
-            '<td><span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #818cf8;">' + (c.project ? c.project.toUpperCase() : 'GENERAL') + '</span></td>' +
-            '<td><span class="code-text">' + (c.currentState || 'INIT') + '</span></td>' +
+            '<td><span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #818cf8;">' + escapeHtml(c.project ? c.project.toUpperCase() : 'GENERAL') + '</span></td>' +
+            '<td><span class="code-text">' + escapeHtml(c.currentState || 'INIT') + '</span></td>' +
             '<td>' + statusBadge + '</td>' +
             '<td>' + followUpBadge + '</td>' +
-            '<td><div style="display: inline-flex; gap: 6px;"><button type="button" class="btn" style="padding: 4px 10px; font-size: 12px; background: rgba(16, 185, 129, 0.2); border-color: #10b981; color: #34d399; font-weight: 700; cursor: pointer;" data-phone="' + escapeHtml(c.phone || c.contactPhone || '') + '" onclick="event.stopPropagation(); openWhatsAppDrawer(this.dataset.phone);">💬 Chat</button><a href="/contacts/' + c.contactId + '" class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="event.stopPropagation();">360</a></div></td>' +
+            '<td><div style="display: inline-flex; gap: 6px;"><button type="button" class="btn" style="padding: 4px 10px; font-size: 12px; background: rgba(16, 185, 129, 0.2); border-color: #10b981; color: #34d399; font-weight: 700; cursor: pointer;" data-phone="' + escapeHtml(c.phone || c.contactPhone || '') + '" onclick="event.stopPropagation(); openWhatsAppDrawer(this.dataset.phone);">💬 Chat</button><a href="/contacts/' + encodeURIComponent(c.contactId) + '" class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="event.stopPropagation();">360</a></div></td>' +
           '</tr>';
         }).join('');
       }
 
-      fetchConvs();
+      fetchConvs(1);
     </script>
   `;
 

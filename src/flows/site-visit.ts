@@ -1,5 +1,6 @@
 import { getProject } from "../content/project-service.js";
 import { sendText } from "../meta/messages.js";
+import { analyticsService } from "../services/analytics-service.js";
 import { markSiteVisitHandoff } from "./conversation-state.js";
 
 type BookingStep = "name" | "phone" | "project" | "date" | "time";
@@ -94,6 +95,19 @@ export async function continueSiteVisitBooking(
   booking.time = value;
   bookings.delete(to);
   console.info("[SITE_VISIT] FORM COMPLETED");
+  analyticsService
+    .recordEventByWaId(
+      to,
+      "SITE_VISIT_REQUESTED",
+      booking.interestedProjectName || booking.projectId,
+      booking.projectId,
+      {
+        bookingCompleted: true,
+        preferredDate: booking.date || null,
+        preferredTime: booking.time || null
+      }
+    )
+    .catch(() => {});
   await dependencies.sendText(to, "see you at site.");
   return true;
 }

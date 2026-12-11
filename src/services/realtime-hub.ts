@@ -15,9 +15,12 @@ class RealtimeHub extends EventEmitter {
     this.setMaxListeners(100);
 
     // Heartbeat every 25s to keep connections alive through reverse proxies
-    setInterval(() => {
+    const heartbeatTimer = setInterval(() => {
       this.broadcast("heartbeat", { ping: "pong" });
     }, 25000);
+    if (typeof heartbeatTimer.unref === "function") {
+      heartbeatTimer.unref();
+    }
   }
 
   registerClient(res: Response): () => void {

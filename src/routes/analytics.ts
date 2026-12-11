@@ -498,20 +498,36 @@ analyticsRouter.get("/api/contacts", async (req: Request, res: Response) => {
 
 /**
  * GET /api/contacts/export
- * Secure CSV / JSON export of contacts for internal authorized users.
+ * Secure CSV / JSON export of contacts for internal authorized users (preserves active filters).
  */
 analyticsRouter.get("/api/contacts/export", async (req: Request, res: Response) => {
   try {
     const format = req.query.format === "csv" ? "csv" : "json";
-    const exportData = await analyticsService.exportContacts(format);
+    const query: ContactListQuery = {
+      search: typeof req.query.search === "string" ? req.query.search : undefined,
+      project: typeof req.query.project === "string" ? req.query.project : undefined,
+      leadSource: typeof req.query.leadSource === "string" ? req.query.leadSource : undefined,
+      date: typeof req.query.date === "string" ? req.query.date : undefined,
+      batch: typeof req.query.batch === "string" ? req.query.batch : undefined,
+      deliveryStatus: typeof req.query.deliveryStatus === "string" ? req.query.deliveryStatus : undefined,
+      unread: req.query.unread === "true" ? true : req.query.unread === "false" ? false : undefined,
+      replied: req.query.replied === "true" ? true : req.query.replied === "false" ? false : undefined,
+      buttonClicks: req.query.buttonClicks === "true" ? true : req.query.buttonClicks === "false" ? false : undefined,
+      brochureRequested: req.query.brochureRequested === "true" ? true : undefined,
+      planRequested: req.query.planRequested === "true" ? true : undefined,
+      siteVisitRequested: req.query.siteVisitRequested === "true" ? true : undefined,
+      limit: 25000,
+      offset: 0
+    };
+    const exportData = await analyticsService.exportContacts(format, query);
 
     // Record audit log
     await analyticsService.recordAuditLog({
       action: "CONTACT_EXPORTED",
       entity_type: "contact",
-      entity_id: "all",
+      entity_id: query.batch || "filtered",
       user_id: req.header("x-user-id") || null,
-      metadata_json: { format }
+      metadata_json: { format, batch: query.batch || null, search: query.search || null }
     });
 
     if (format === "csv") {
@@ -589,16 +605,14 @@ analyticsRouter.post("/api/contacts/:id/send-invitation", async (req: Request, r
 
     // Send official template via Meta API
     const { uploadMedia } = await import("../meta/media.js");
-    let headerMediaId = "2128096154765337";
-    try {
-      headerMediaId = await uploadMedia("client-assets/organized/welcome/Welcome image.jpeg");
-    } catch {}
+    const headerMediaId = await uploadMedia("client-assets/organized/welcome/Welcome image.jpeg");
 
     const axios = (await import("axios")).default;
     const { env } = await import("../config/env.js");
+    const graphVersion = env.metaGraphApiVersion || "v26.0";
 
     const metaRes = await axios.post(
-      `https://graph.facebook.com/v20.0/${env.whatsappPhoneNumberId}/messages`,
+      `https://graph.facebook.com/${graphVersion}/${env.whatsappPhoneNumberId}/messages`,
       {
         messaging_product: "whatsapp",
         recipient_type: "individual",
@@ -706,7 +720,12 @@ analyticsRouter.get("/api/conversations", async (req: Request, res: Response) =>
       currentState: typeof req.query.currentState === "string" ? req.query.currentState : undefined,
       dateRange: typeof req.query.dateRange === "string" ? req.query.dateRange : undefined,
       limit: req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10))) : 50,
-      offset: req.query.offset ? Math.max(0, parseInt(req.query.offset as string, 10)) : 0
+      offset: (() => {
+        const parsedLimit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10))) : 50;
+        if (req.query.offset !== undefined) return Math.max(0, parseInt(req.query.offset as string, 10) || 0);
+        if (req.query.page !== undefined) return Math.max(0, ((parseInt(req.query.page as string, 10) || 1) - 1) * parsedLimit);
+        return 0;
+      })()
     };
 
     const result = await analyticsService.listConversations(query);
@@ -737,7 +756,12 @@ analyticsRouter.get("/api/conversations/:id", async (req: Request, res: Response
 
     const pagination: MessagePaginationQuery = {
       limit: req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10))) : 50,
-      offset: req.query.offset ? Math.max(0, parseInt(req.query.offset as string, 10)) : 0
+      offset: (() => {
+        const parsedLimit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10))) : 50;
+        if (req.query.offset !== undefined) return Math.max(0, parseInt(req.query.offset as string, 10) || 0);
+        if (req.query.page !== undefined) return Math.max(0, ((parseInt(req.query.page as string, 10) || 1) - 1) * parsedLimit);
+        return 0;
+      })()
     };
 
     const detail = await analyticsService.getConversationDetail(conversationId, pagination);

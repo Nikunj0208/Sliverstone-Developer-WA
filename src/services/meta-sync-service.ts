@@ -4,6 +4,7 @@ import { env } from "../config/env.js";
 import type { AnalyticsRepository } from "../db/repository.js";
 import type { MetaSyncSnapshot, MetaTemplateDailyMetric, MetaTemplateItem } from "../db/types.js";
 import { realtimeHub } from "./realtime-hub.js";
+import { syncFromLiveRender } from "./live-sync.js";
 
 export interface MetaSyncStatusResponse {
   success: boolean;
@@ -304,23 +305,38 @@ export class MetaSyncService {
     }
   }
 
+  private syncLiveRenderIfRemote(repo: AnalyticsRepository): void {
+    // Only pull live webhooks from Render when explicitly running elsewhere (local/secondary CRM).
+    if (process.env.RENDER === "true") return;
+    syncFromLiveRender(repo).catch(err => {
+      console.warn("[LIVE-SYNC] Background Render webhook pull note:", err?.message || err);
+    });
+  }
+
   /**
    * Starts periodic sync via node-cron (immediate startup + every 30 minutes + daily midnight)
    */
   startPeriodicSync(repo: AnalyticsRepository): void {
-    this.stopPeriodicSync();
+    // Prevent duplicate startup sync / cron handles if already running, and never register crons inside unit tests
+    if (this.cronTasks.length > 0 || process.env.NODE_ENV === "test") {
+      return;
+    }
 
     // 1. Autonomous Startup Sync immediately
-    this.syncAll(repo).catch(err => {
-      console.warn("[META-SYNC] Startup sync warning:", err.message);
-    });
+    this.syncAll(repo)
+      .then(() => this.syncLiveRenderIfRemote(repo))
+      .catch(err => {
+        console.warn("[META-SYNC] Startup sync warning:", err.message);
+      });
 
     // 2. Autonomous 30-Minute Sync Worker (node-cron: */30 * * * *)
     const cron30m = cron.schedule("*/30 * * * *", () => {
       console.info("[META-SYNC] ⏰ Triggering scheduled 30-minute Meta verification worker...");
-      this.syncAll(repo).catch(err => {
-        console.warn("[META-SYNC] Scheduled 30m sync warning:", err.message);
-      });
+      this.syncAll(repo)
+        .then(() => this.syncLiveRenderIfRemote(repo))
+        .catch(err => {
+          console.warn("[META-SYNC] Scheduled 30m sync warning:", err.message);
+        });
     });
 
     // 3. Autonomous Daily Sync Worker (node-cron: 0 0 * * * - midnight daily)

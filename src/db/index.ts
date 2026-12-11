@@ -44,10 +44,7 @@ export async function initDatabase(): Promise<AnalyticsRepository> {
         console.info(`[DATABASE] PostgreSQL already has ${contactCount} verified contacts. Fast startup ready.`);
       }
       
-      // Sync official Meta WhatsApp Business Insights in background
-      metaInsightsService.syncToDatabase(currentRepository).catch((e: any) => {
-        console.warn("[DATABASE] Meta insights background sync note:", e.message);
-      });
+      // Sync official Meta WhatsApp Business Insights in background (startPeriodicSync triggers immediate syncAll + cron)
       metaInsightsService.startPeriodicSync(currentRepository);
 
       return currentRepository;
@@ -80,7 +77,6 @@ export async function initDatabase(): Promise<AnalyticsRepository> {
 
     // Sync official Meta WhatsApp Business Insights
     try {
-      await metaInsightsService.syncToDatabase(memoryRepo);
       metaInsightsService.startPeriodicSync(memoryRepo);
     } catch {}
 

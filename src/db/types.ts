@@ -224,6 +224,10 @@ export interface AnalyticsOverview {
   plansRequested: number;
   projectSelections: number;
   bhkSelections: number;
+  conversionsRequested?: number;
+  brochuresSent?: number;
+  plansSent?: number;
+  totalRepliedContacts?: number;
 }
 
 // Queries & View Models for Milestone 2
@@ -295,6 +299,9 @@ export interface ContactListItem {
   brochureRequested: boolean;
   planRequested: boolean;
   siteVisitRequested: boolean;
+  projectSelected?: boolean;
+  lastInboundAt?: Date | null;
+  window24hOpen?: boolean;
   errorCode?: string | null;
   errorMessage?: string | null;
   lastWaMessageId?: string | null;
