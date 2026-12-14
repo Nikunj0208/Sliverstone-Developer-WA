@@ -449,6 +449,16 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
       arr.sort((a, b) => a.created_at.getTime() - b.created_at.getTime());
     }
 
+    const statusEventsByMsg = new Map<string, MessageStatusEvent[]>();
+    for (const st of this.statusEvents.values()) {
+      let arr = statusEventsByMsg.get(st.message_id);
+      if (!arr) {
+        arr = [];
+        statusEventsByMsg.set(st.message_id, arr);
+      }
+      arr.push(st);
+    }
+
     for (const contact of this.contacts.values()) {
       const convEntry = convByContact.get(contact.id);
       const activeConv = convEntry?.openConv || convEntry?.latestConv || null;
@@ -677,7 +687,6 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
       }
 
       // Message delivery & seen status calculation
-      const msgIds = new Set(contactMsgs.map((m) => m.id));
       const outboundMsgs = contactMsgs.filter((m) => m.direction === "outbound");
       const lastOutbound = outboundMsgs.length > 0 ? outboundMsgs[outboundMsgs.length - 1] : null;
       const lastWaMessageId = lastOutbound?.wa_message_id || null;
@@ -688,8 +697,10 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
       let latestErrorCode: string | null = null;
       let latestErrorMessage: string | null = null;
 
-      for (const st of this.statusEvents.values()) {
-        if (msgIds.has(st.message_id)) {
+      for (const m of contactMsgs) {
+        const msgStatuses = statusEventsByMsg.get(m.id);
+        if (!msgStatuses) continue;
+        for (const st of msgStatuses) {
           const stTime = st.event_timestamp ? st.event_timestamp.getTime() : 0;
           const sLower = st.status.toLowerCase();
           if (sLower === "read" && (!seenAt || (st.event_timestamp && st.event_timestamp > seenAt))) {
