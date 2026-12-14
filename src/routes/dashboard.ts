@@ -1713,7 +1713,7 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
     : "Live Direct";
 
   const activeBatches = batches.filter(b => b.count > 0 || b.sent > 0);
-  const totalBatchesDispatched = activeBatches.reduce((acc, b) => acc + Math.max(b.count || 0, b.sent || 0), 0);
+  const totalBatchesDispatched = activeBatches.reduce((acc, b) => acc + Number(b.count || b.sent || 0), 0);
   const totalContactsSent = totalBatchesDispatched || dbOverview.messagesSent || overview.totalSent || 0;
   const metaTrackedSent = overview.totalSent || totalContactsSent || 0;
   const totalDelivered = overview.totalDelivered || dbOverview.messagesDelivered || 0;
@@ -1936,7 +1936,7 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
           const repliedData = await repliedRes.json();
 
           const totalDispatched = activeBatches.length > 0
-            ? activeBatches.reduce((acc, b) => acc + Math.max(Number(b.count || 0), Number(b.sent || 0)), 0)
+            ? activeBatches.reduce((acc, b) => acc + Number(b.count || b.sent || 0), 0)
             : Number(ov?.messagesSent || meta?.totalSent || 0);
 
           document.getElementById("kpiTotalSent").textContent = totalDispatched.toLocaleString();
@@ -2459,7 +2459,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
       function updateMetaBatchBar() {
         const meta = cachedMetaOverview || {};
         const totalBatchesDispatched = Array.isArray(cachedBatches) && cachedBatches.length > 0
-          ? cachedBatches.reduce((acc, b) => acc + Math.max(Number(b.count || 0), Number(b.sent || 0)), 0)
+          ? cachedBatches.reduce((acc, b) => acc + Number(b.count || b.sent || 0), 0)
           : 0;
 
         let sent = totalBatchesDispatched || meta.totalSent || 0;
@@ -2489,7 +2489,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
             : null;
           const matched = matchedBatch || matchedMeta;
           if (matched) {
-            sent = Math.max(Number(matchedBatch?.count || 0), Number(matchedBatch?.sent || 0), Number(matchedMeta?.sent || 0));
+            sent = Number(matchedBatch?.count ?? matchedBatch?.sent ?? matchedMeta?.sent ?? 0);
             delivered = matchedMeta?.delivered ?? matchedBatch?.delivered ?? 0;
             deliveryRate = matchedMeta?.deliveryRatePercent ?? matchedBatch?.deliveryRatePercent ?? (sent > 0 ? (delivered / sent * 100).toFixed(1) : 0);
             read = matchedMeta?.read ?? matchedBatch?.read ?? 0;
@@ -2508,7 +2508,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
             : null;
           const matched = matchedBatch || matchedMeta;
           if (matched) {
-            sent = Math.max(Number(matchedBatch?.count || 0), Number(matchedBatch?.sent || 0), Number(matchedMeta?.sent || 0));
+            sent = Number(matchedBatch?.count ?? matchedBatch?.sent ?? matchedMeta?.sent ?? 0);
             delivered = matchedMeta?.delivered ?? matchedBatch?.delivered ?? 0;
             deliveryRate = matchedMeta?.deliveryRatePercent ?? matchedBatch?.deliveryRatePercent ?? (sent > 0 ? (delivered / sent * 100).toFixed(1) : 0);
             read = matchedMeta?.read ?? matchedBatch?.read ?? 0;
