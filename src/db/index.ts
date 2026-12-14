@@ -67,13 +67,15 @@ export async function initDatabase(): Promise<AnalyticsRepository> {
     // Discover and sync broadcast logs across data/broadcasts and logs
     await syncBroadcastLogsToRepository(memoryRepo);
 
-    // Pull any live customer replies and status events from live Render deployment
-    try {
-      const result = await syncFromLiveRender(memoryRepo);
-      if (result.synced && (result.importedContacts > 0 || result.importedMessages > 0)) {
-        console.info(`[SYNC] Pulled live customer data from WhatsApp: ${result.importedContacts} contacts, ${result.importedMessages} messages`);
-      }
-    } catch {}
+    // Pull any live customer replies and status events from live Render deployment (only when running off-Render)
+    if (process.env.RENDER !== "true") {
+      try {
+        const result = await syncFromLiveRender(memoryRepo);
+        if (result.synced && (result.importedContacts > 0 || result.importedMessages > 0)) {
+          console.info(`[SYNC] Pulled live customer data from WhatsApp: ${result.importedContacts} contacts, ${result.importedMessages} messages`);
+        }
+      } catch {}
+    }
 
     // Sync official Meta WhatsApp Business Insights
     try {
@@ -82,8 +84,8 @@ export async function initDatabase(): Promise<AnalyticsRepository> {
 
     await memoryRepo.saveToFile();
 
-    // Start background sync every 60 seconds to automatically pull new WhatsApp replies
-    if (!liveSyncInterval) {
+    // Start background sync every 60 seconds when running off-Render to automatically pull new WhatsApp replies
+    if (process.env.RENDER !== "true" && !liveSyncInterval) {
       liveSyncInterval = setInterval(async () => {
         try {
           if (currentRepository) {
@@ -91,6 +93,9 @@ export async function initDatabase(): Promise<AnalyticsRepository> {
           }
         } catch {}
       }, 60000);
+      if (typeof liveSyncInterval.unref === "function") {
+        liveSyncInterval.unref();
+      }
     }
   } else {
     await syncBroadcastLogsToRepository(memoryRepo);

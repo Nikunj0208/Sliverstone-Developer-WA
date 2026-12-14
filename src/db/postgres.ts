@@ -39,16 +39,42 @@ import { normalizePhoneNumber, maskPhoneNumber } from "../utils/phone.js";
 const { Pool: PgPool } = pg;
 
 export async function createPostgresPool(connectionString: string): Promise<Pool> {
-  const isExternal = connectionString.includes(".render.com") || connectionString.includes("sslmode=require");
-  const pool = new PgPool({
+  const lower = connectionString.toLowerCase();
+  const isExternal =
+    lower.includes(".render.com") ||
+    lower.includes(".supabase.co") ||
+    lower.includes(".supabase.com") ||
+    lower.includes("sslmode=require") ||
+    lower.includes("sslmode=verify-");
+
+  // Parse URL and pass discrete pool fields so pg-connection-string's strict sslmode=require
+  // parser does not override ssl.rejectUnauthorized=false (fixes SELF_SIGNED_CERT_IN_CHAIN on Supabase Pooler).
+  try {
+    const parsed = new URL(connectionString);
+    if (parsed.hostname) {
+      return new PgPool({
+        host: parsed.hostname,
+        port: Number.parseInt(parsed.port || "5432", 10),
+        user: decodeURIComponent(parsed.username),
+        password: decodeURIComponent(parsed.password),
+        database: parsed.pathname.replace(/^\//, "") || "postgres",
+        max: 15,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 10000,
+        ssl: isExternal ? { rejectUnauthorized: false } : undefined
+      });
+    }
+  } catch {
+    // Fallback to raw connectionString if non-URL format
+  }
+
+  return new PgPool({
     connectionString,
-    max: 20,
+    max: 15,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
     ssl: isExternal ? { rejectUnauthorized: false } : undefined
   });
-
-  return pool;
 }
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -625,10 +651,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       ) conv ON true
     `;
 
+    const needsConvInCount = conditions.some((cond) => cond.includes("conv."));
     const countQuery = `
       SELECT COUNT(*) as count
       FROM contacts c
-      ${convJoinSql}
+      ${needsConvInCount ? convJoinSql : ""}
       WHERE ${whereClause}
     `;
     const countRes = await this.pool.query(countQuery, values);

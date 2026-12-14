@@ -407,26 +407,53 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
   async listContacts(query: ContactListQuery = {}): Promise<{ contacts: ContactListItem[]; total: number }> {
     const result: ContactListItem[] = [];
 
-    for (const contact of this.contacts.values()) {
-      // Find open conversation
-      let openConv: Conversation | null = null;
-      let latestConv: Conversation | null = null;
-      for (const conv of this.conversations.values()) {
-        if (conv.contact_id === contact.id) {
-          if (!latestConv || conv.opened_at > latestConv.opened_at) {
-            latestConv = conv;
-          }
-          if (conv.status === "OPEN") {
-            if (!openConv || conv.opened_at > openConv.opened_at) {
-              openConv = conv;
-            }
-          }
-        }
+    // Pre-index relations once in O(N) instead of O(N^2) nested full-table scans
+    const convByContact = new Map<string, { openConv: Conversation | null; latestConv: Conversation | null }>();
+    for (const conv of this.conversations.values()) {
+      let entry = convByContact.get(conv.contact_id);
+      if (!entry) {
+        entry = { openConv: null, latestConv: null };
+        convByContact.set(conv.contact_id, entry);
       }
+      if (!entry.latestConv || conv.opened_at > entry.latestConv.opened_at) {
+        entry.latestConv = conv;
+      }
+      if (conv.status === "OPEN" && (!entry.openConv || conv.opened_at > entry.openConv.opened_at)) {
+        entry.openConv = conv;
+      }
+    }
 
-      const activeConv = openConv || latestConv;
-      const contactMsgs = await this.listMessagesByContact(contact.id);
-      const contactEvents = await this.listConversationEventsByContact(contact.id);
+    const msgsByContact = new Map<string, Message[]>();
+    for (const msg of this.messages.values()) {
+      let arr = msgsByContact.get(msg.contact_id);
+      if (!arr) {
+        arr = [];
+        msgsByContact.set(msg.contact_id, arr);
+      }
+      arr.push(msg);
+    }
+    for (const arr of msgsByContact.values()) {
+      arr.sort((a, b) => a.created_at.getTime() - b.created_at.getTime());
+    }
+
+    const eventsByContact = new Map<string, ConversationEvent[]>();
+    for (const ev of this.conversationEvents.values()) {
+      let arr = eventsByContact.get(ev.contact_id);
+      if (!arr) {
+        arr = [];
+        eventsByContact.set(ev.contact_id, arr);
+      }
+      arr.push(ev);
+    }
+    for (const arr of eventsByContact.values()) {
+      arr.sort((a, b) => a.created_at.getTime() - b.created_at.getTime());
+    }
+
+    for (const contact of this.contacts.values()) {
+      const convEntry = convByContact.get(contact.id);
+      const activeConv = convEntry?.openConv || convEntry?.latestConv || null;
+      const contactMsgs = msgsByContact.get(contact.id) || [];
+      const contactEvents = eventsByContact.get(contact.id) || [];
 
       // Latest message
       const latestMsg = contactMsgs.length > 0 ? contactMsgs[contactMsgs.length - 1] : null;
@@ -984,9 +1011,22 @@ export class InMemoryAnalyticsRepository implements AnalyticsRepository {
   async listConversations(query: ConversationListQuery = {}): Promise<{ conversations: ConversationListItem[]; total: number }> {
     const result: ConversationListItem[] = [];
 
+    const msgsByConv = new Map<string, Message[]>();
+    for (const msg of this.messages.values()) {
+      let arr = msgsByConv.get(msg.conversation_id);
+      if (!arr) {
+        arr = [];
+        msgsByConv.set(msg.conversation_id, arr);
+      }
+      arr.push(msg);
+    }
+    for (const arr of msgsByConv.values()) {
+      arr.sort((a, b) => a.created_at.getTime() - b.created_at.getTime());
+    }
+
     for (const conv of this.conversations.values()) {
       const contact = this.contacts.get(conv.contact_id);
-      const messages = await this.listMessagesByConversation(conv.id);
+      const messages = msgsByConv.get(conv.id) || [];
       const latestMsg = messages.length > 0 ? messages[messages.length - 1] : null;
 
       // Unread state
