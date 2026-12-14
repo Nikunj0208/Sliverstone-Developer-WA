@@ -2205,12 +2205,14 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       const leadCount = contactMap.get(kb.dateStr) || (m ? Number(m.sent_count) : 200);
       const isCompleted = hasContacts || !!m;
 
-      const sent = Math.max(m ? Number(m.sent_count) : 0, live ? Number(live.sent_count) : 0, isCompleted ? leadCount : 0);
+      const sent = isCompleted ? leadCount : (m ? Number(m.sent_count) : 0);
+      const metaTracked = m ? Number(m.sent_count) : 0;
       const delivered = Math.max(m ? Number(m.delivered_count) : 0, live ? Number(live.delivered_count) : 0);
       const read = Math.max(m ? Number(m.read_count) : 0, live ? Number(live.read_count) : 0);
       const replied = Math.max(m ? Number(m.replied_count) : 0, live ? Number(live.replied_count) : 0);
       const clicks = m ? Number(m.button_clicks) : 0;
       const spend = m ? Number(m.amount_spent) : 0;
+      const rateDenom = metaTracked > 0 ? metaTracked : sent;
 
       batches.push({
         batchNumber: kb.batchNumber,
@@ -2221,7 +2223,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         status: isCompleted ? "COMPLETED" : "SCHEDULED",
         sent,
         delivered,
-        deliveryRatePercent: sent > 0 && delivered > 0 ? Number(((delivered / sent) * 100).toFixed(1)) : 0,
+        deliveryRatePercent: rateDenom > 0 && delivered > 0 ? Number(((delivered / rateDenom) * 100).toFixed(1)) : 0,
         read,
         readRatePercent: delivered > 0 ? Number(((read / delivered) * 100).toFixed(1)) : 0,
         replied,
@@ -2253,7 +2255,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       const isToday = dateStr === todayIstStr;
       const mSent = m ? Number(m.sent_count) : 0;
       const liveSent = live ? Number(live.sent_count) : 0;
-      const sent = Math.max(mSent, liveSent, contactCount);
+      const sent = contactCount > 0 ? contactCount : Math.max(mSent, liveSent);
+      const rateDenom = mSent > 0 ? mSent : sent;
 
       const mDelivered = m ? Number(m.delivered_count) : 0;
       const liveDelivered = live ? Number(live.delivered_count) : 0;
@@ -2279,7 +2282,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         status: isToday ? "TODAY" : "COMPLETED",
         sent,
         delivered,
-        deliveryRatePercent: sent > 0 ? Number(((delivered / sent) * 100).toFixed(1)) : 0,
+        deliveryRatePercent: rateDenom > 0 && delivered > 0 ? Number(((delivered / rateDenom) * 100).toFixed(1)) : 0,
         read,
         readRatePercent: delivered > 0 ? Number(((read / delivered) * 100).toFixed(1)) : 0,
         replied,

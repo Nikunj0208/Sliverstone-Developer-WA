@@ -1756,7 +1756,7 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
           <span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #818cf8; font-size: 10px;">All ${activeBatchesCount} Batches</span>
         </div>
         <div style="font-size: 32px; font-weight: 700; color: #fff; font-family: 'JetBrains Mono', monospace;" id="kpiTotalSent">${totalContactsSent.toLocaleString()}</div>
-        <div style="color: var(--text-dim); font-size: 12px; margin-top: 4px;" id="kpiSentSub">silverstone_invitation (Meta API 17 Oct+: ${metaTrackedSent.toLocaleString()})</div>
+        <div style="color: var(--text-dim); font-size: 12px; margin-top: 4px;" id="kpiSentSub">silverstone_invitation (Meta API tracked: ${metaTrackedSent.toLocaleString()})</div>
       </div>
 
       <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 20px; border-left: 4px solid var(--blue);">
@@ -1946,7 +1946,7 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
 
           if (meta && typeof meta.totalSent === "number") {
             const subEl = document.getElementById("kpiSentSub");
-            if (subEl) subEl.textContent = 'silverstone_invitation (Meta API 17 Oct+: ' + meta.totalSent.toLocaleString() + ')';
+            if (subEl) subEl.textContent = 'silverstone_invitation (Meta API tracked: ' + meta.totalSent.toLocaleString() + ')';
             document.getElementById("kpiDelivered").textContent = meta.totalDelivered.toLocaleString();
             document.getElementById("kpiDeliveryRate").textContent = meta.overallDeliveryRatePercent + '%';
             document.getElementById("kpiRead").textContent = meta.totalRead.toLocaleString();
@@ -2470,7 +2470,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         let clicks = meta.totalButtonClicks || 0;
         let replied = meta.totalReplied || 0;
         let spend = '₹' + Number(meta.totalSpent || 0).toFixed(2);
-        let title = 'Total Campaign Overview' + (meta.totalSent ? ' (Meta API 17 Oct+: ' + Number(meta.totalSent).toLocaleString() + ')' : '');
+        let title = 'Total Campaign Overview' + (meta.totalSent ? ' (Meta API tracked: ' + Number(meta.totalSent).toLocaleString() + ')' : '');
 
         if (selectedBatch) {
           const matchedBatch = Array.isArray(cachedBatches)
@@ -2497,7 +2497,7 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
             clicks = matchedMeta?.buttonClicks ?? matchedBatch?.buttonClicks ?? 0;
             replied = matchedMeta?.replied ?? matchedBatch?.replied ?? 0;
             spend = '₹' + Number((matchedMeta?.amountSpent ?? matchedBatch?.amountSpent) || 0).toFixed(2);
-            title = (matched.batchName || ('Batch ' + selectedBatch)) + ' (' + matched.dateStr + ')';
+            title = (matched.batchName || ('Batch ' + selectedBatch)) + ' (' + matched.dateStr + ')' + (matchedMeta?.sent ? ' • Meta tracked: ' + matchedMeta.sent : '');
           }
         } else if (selectedDate) {
           const matchedBatch = Array.isArray(cachedBatches)

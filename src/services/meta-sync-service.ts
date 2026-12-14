@@ -119,19 +119,27 @@ export class MetaSyncService {
       const templatesUrl = `https://graph.facebook.com/${version}/${wabaId}/message_templates?fields=id,name,language,status,components,category,quality_score&limit=100`;
       const templatesReq = axios.get(templatesUrl, { headers, timeout: 10000 });
 
-      // 5. Template Daily Insights (Clicks, Reads, Replies, Spend) - fetch direct endpoint with limit=100 & paging fallback
-      const templateAnalyticsUrl = `https://graph.facebook.com/${version}/${wabaId}/template_analytics?start=${thirtyDaysAgoUnix}&end=${nowUnix}&granularity=DAILY&template_ids=[${this.primaryTemplateId}]&limit=100`;
-      const templateAnalyticsReq = axios.get(templateAnalyticsUrl, { headers, timeout: 12000 }).catch(err => {
-        console.warn("[META-SYNC] Template analytics call note:", err.response?.data || err.message);
-        return { data: null };
-      });
+      // 5. Template Daily Insights (Clicks, Reads, Replies, Spend) across full campaign history (chunked in 45-day windows from 2026-10-01)
+      const campaignStartUnix = Math.floor(new Date("2026-10-01T00:00:00Z").getTime() / 1000);
+      const chunkSeconds = 45 * 86400;
+      const chunkPromises: Promise<any>[] = [];
+      for (let winStart = campaignStartUnix; winStart < nowUnix; winStart += chunkSeconds) {
+        const winEnd = Math.min(nowUnix, winStart + chunkSeconds);
+        const chunkUrl = `https://graph.facebook.com/${version}/${wabaId}/template_analytics?start=${winStart}&end=${winEnd}&granularity=DAILY&template_ids=[${this.primaryTemplateId}]&limit=100`;
+        chunkPromises.push(
+          axios.get(chunkUrl, { headers, timeout: 12000 }).catch(err => {
+            console.warn("[META-SYNC] Template analytics chunk note:", err.response?.data || err.message);
+            return { data: null };
+          })
+        );
+      }
 
-      const [phoneRes, wabaRes, analyticsRes, templatesRes, templateAnalyticsRes] = await Promise.all([
+      const [phoneRes, wabaRes, analyticsRes, templatesRes, ...templateChunkResponses] = await Promise.all([
         phoneReq,
         wabaReq,
         analyticsReq,
         templatesReq,
-        templateAnalyticsReq
+        ...chunkPromises
       ]);
 
       const phoneData = phoneRes.data;
@@ -145,21 +153,30 @@ export class MetaSyncService {
         this.primaryTemplateId = matchedTpl.id;
       }
 
-      // Parse and persist template daily metrics (collect all pages if paginated)
+      // Parse and persist template daily metrics across all fetched chunks (deduplicated by day start timestamp)
+      const seenStarts = new Set<number>();
       const rawDataPoints: any[] = [];
-      let taPage: any = templateAnalyticsRes.data?.template_analytics || templateAnalyticsRes.data;
-      for (let pageCount = 0; pageCount < 5 && taPage; pageCount++) {
-        const pagePoints = taPage?.data?.[0]?.data_points || taPage?.data_points || [];
-        if (Array.isArray(pagePoints)) {
-          rawDataPoints.push(...pagePoints);
-        }
-        const nextUrl = taPage?.paging?.next;
-        if (!nextUrl) break;
-        try {
-          const nextRes = await axios.get(nextUrl, { headers, timeout: 12000 });
-          taPage = nextRes.data;
-        } catch {
-          break;
+      for (const chunkRes of templateChunkResponses) {
+        let taPage: any = chunkRes?.data?.template_analytics || chunkRes?.data;
+        for (let pageCount = 0; pageCount < 5 && taPage; pageCount++) {
+          const pagePoints = taPage?.data?.[0]?.data_points || taPage?.data_points || [];
+          if (Array.isArray(pagePoints)) {
+            for (const pt of pagePoints) {
+              const st = Number(pt?.start || 0);
+              if (st > 0 && !seenStarts.has(st)) {
+                seenStarts.add(st);
+                rawDataPoints.push(pt);
+              }
+            }
+          }
+          const nextUrl = taPage?.paging?.next;
+          if (!nextUrl) break;
+          try {
+            const nextRes = await axios.get(nextUrl, { headers, timeout: 12000 });
+            taPage = nextRes.data;
+          } catch {
+            break;
+          }
         }
       }
       const parsedMetrics: MetaTemplateDailyMetric[] = [];
