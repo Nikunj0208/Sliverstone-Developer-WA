@@ -1687,6 +1687,10 @@ dashboardRouter.get("/", (_req: Request, res: Response) => {
   res.redirect("/dashboard");
 });
 
+dashboardRouter.get("/favicon.ico", (_req: Request, res: Response) => {
+  res.status(204).end();
+});
+
 /**
  * GET /dashboard
  * Executive WhatsApp Automation Overview Dashboard
@@ -1708,9 +1712,12 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
     ? new Date(syncSnapshot.syncedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
     : "Live Direct";
 
-  const totalSent = overview.totalSent || dbOverview.messagesSent || 0;
+  const activeBatches = batches.filter(b => b.count > 0 || b.sent > 0);
+  const totalBatchesDispatched = activeBatches.reduce((acc, b) => acc + Math.max(b.count || 0, b.sent || 0), 0);
+  const totalContactsSent = totalBatchesDispatched || dbOverview.messagesSent || overview.totalSent || 0;
+  const metaTrackedSent = overview.totalSent || totalContactsSent || 0;
   const totalDelivered = overview.totalDelivered || dbOverview.messagesDelivered || 0;
-  const deliveryRate = overview.overallDeliveryRatePercent || (totalSent > 0 ? Number(((totalDelivered / totalSent) * 100).toFixed(1)) : 0);
+  const deliveryRate = overview.overallDeliveryRatePercent || (metaTrackedSent > 0 ? Number(((totalDelivered / metaTrackedSent) * 100).toFixed(1)) : 0);
   const totalRead = overview.totalRead || dbOverview.messagesRead || 0;
   const readRate = overview.overallReadRatePercent || (totalDelivered > 0 ? Number(((totalRead / totalDelivered) * 100).toFixed(1)) : 0);
   const totalClicks = overview.totalButtonClicks || 0;
@@ -1718,7 +1725,7 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
   const totalPlansAndBrochures = (dbOverview.plansRequested || 0) + (dbOverview.brochuresRequested || 0);
   const totalConversions = dbOverview.conversionsRequested || 0;
   const totalSpent = Number(overview.totalSpent || 0).toFixed(2);
-  const activeBatchesCount = batches.filter(b => b.status === "COMPLETED" || b.status === "TODAY").length;
+  const activeBatchesCount = activeBatches.length;
 
   const content = `
     <!-- Top Header -->
@@ -1745,11 +1752,11 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 24px;">
       <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 20px; border-left: 4px solid var(--primary);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-          <div style="color: var(--text-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Official Outbound Sent</div>
-          <span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #818cf8; font-size: 10px;">Meta API</span>
+          <div style="color: var(--text-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Total Contacts Sent</div>
+          <span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #818cf8; font-size: 10px;">All ${activeBatchesCount} Batches</span>
         </div>
-        <div style="font-size: 32px; font-weight: 700; color: #fff; font-family: 'JetBrains Mono', monospace;" id="kpiTotalSent">${totalSent.toLocaleString()}</div>
-        <div style="color: var(--text-dim); font-size: 12px; margin-top: 4px;">silverstone_invitation (Batches 1 - ${activeBatchesCount})</div>
+        <div style="font-size: 32px; font-weight: 700; color: #fff; font-family: 'JetBrains Mono', monospace;" id="kpiTotalSent">${totalContactsSent.toLocaleString()}</div>
+        <div style="color: var(--text-dim); font-size: 12px; margin-top: 4px;" id="kpiSentSub">silverstone_invitation (Meta API 17 Oct+: ${metaTrackedSent.toLocaleString()})</div>
       </div>
 
       <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 20px; border-left: 4px solid var(--blue);">
@@ -1806,7 +1813,7 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
         <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 14px;">
           <div style="font-size: 11px; color: var(--text-muted); font-weight: 600; text-transform: uppercase;">Step 1: Broadcast Sent</div>
-          <div style="font-size: 22px; font-weight: 700; color: #fff; margin: 6px 0;" id="funnelStep1">${totalSent.toLocaleString()}</div>
+          <div style="font-size: 22px; font-weight: 700; color: #fff; margin: 6px 0;" id="funnelStep1">${totalContactsSent.toLocaleString()}</div>
           <div style="font-size: 11px; color: var(--emerald);">Template: silverstone_invitation</div>
         </div>
         <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 14px;">
@@ -1887,7 +1894,7 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
               <tr style="background: rgba(15, 23, 42, 0.8); font-weight: 700; border-top: 2px solid var(--border-subtle);">
                 <td style="color: #fff;">TOTAL</td>
                 <td style="color: #38bdf8;">Campaign</td>
-                <td style="font-family: monospace; font-size: 14px; color: #fff;" id="tableFootSent">${totalSent.toLocaleString()}</td>
+                <td style="font-family: monospace; font-size: 14px; color: #fff;" id="tableFootSent">${totalContactsSent.toLocaleString()}</td>
                 <td style="color: #38bdf8;" id="tableFootDelivered">${totalDelivered.toLocaleString()} (${deliveryRate}%)</td>
                 <td style="color: #60a5fa;" id="tableFootRead">${totalRead.toLocaleString()} (${readRate}%)</td>
                 <td style="color: #fbbf24;" id="tableFootClicks">${totalClicks.toLocaleString()} Clicks</td>
@@ -1915,17 +1922,31 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
     <script>
       async function fetchOverviewData() {
         try {
-          const [metaRes, ovRes, repliedRes] = await Promise.all([
+          const [metaRes, ovRes, batchesRes, repliedRes] = await Promise.all([
             fetch('/api/analytics/meta-insights'),
             fetch('/api/analytics/overview'),
+            fetch('/api/batches'),
             fetch('/api/contacts?replied=true&limit=25&sortBy=newest_reply')
           ]);
           const meta = await metaRes.json();
           const ov = ovRes.ok ? await ovRes.json() : null;
+          const batchesPayload = batchesRes.ok ? await batchesRes.json() : null;
+          const batchesList = Array.isArray(batchesPayload) ? batchesPayload : (batchesPayload?.batches || []);
+          const activeBatches = batchesList.filter(b => (b.count > 0 || b.sent > 0));
           const repliedData = await repliedRes.json();
 
+          const totalDispatched = activeBatches.length > 0
+            ? activeBatches.reduce((acc, b) => acc + Math.max(Number(b.count || 0), Number(b.sent || 0)), 0)
+            : Number(ov?.messagesSent || meta?.totalSent || 0);
+
+          document.getElementById("kpiTotalSent").textContent = totalDispatched.toLocaleString();
+          document.getElementById("funnelStep1").textContent = totalDispatched.toLocaleString();
+          const footSentEl = document.getElementById("tableFootSent");
+          if (footSentEl) footSentEl.textContent = totalDispatched.toLocaleString();
+
           if (meta && typeof meta.totalSent === "number") {
-            document.getElementById("kpiTotalSent").textContent = meta.totalSent.toLocaleString();
+            const subEl = document.getElementById("kpiSentSub");
+            if (subEl) subEl.textContent = 'silverstone_invitation (Meta API 17 Oct+: ' + meta.totalSent.toLocaleString() + ')';
             document.getElementById("kpiDelivered").textContent = meta.totalDelivered.toLocaleString();
             document.getElementById("kpiDeliveryRate").textContent = meta.overallDeliveryRatePercent + '%';
             document.getElementById("kpiRead").textContent = meta.totalRead.toLocaleString();
@@ -1934,15 +1955,16 @@ dashboardRouter.get("/dashboard", async (_req: Request, res: Response) => {
             document.getElementById("kpiRepliedCount").textContent = meta.totalReplied.toLocaleString();
             document.getElementById("kpiSpent").textContent = '₹' + Number(meta.totalSpent || 0).toFixed(2);
 
-            document.getElementById("funnelStep1").textContent = meta.totalSent.toLocaleString();
             document.getElementById("funnelStep2").textContent = meta.totalDelivered.toLocaleString();
             document.getElementById("funnelStep3").textContent = meta.totalRead.toLocaleString();
             document.getElementById("funnelStep4").textContent = meta.totalButtonClicks.toLocaleString();
             document.getElementById("funnelStep5").textContent = meta.totalReplied.toLocaleString();
+          }
 
-            if (Array.isArray(meta.dailyBreakdown) && meta.dailyBreakdown.length > 0) {
-              renderBatchesTable(meta.dailyBreakdown);
-            }
+          if (activeBatches.length > 0) {
+            renderBatchesTable(activeBatches);
+          } else if (meta && Array.isArray(meta.dailyBreakdown) && meta.dailyBreakdown.length > 0) {
+            renderBatchesTable(meta.dailyBreakdown);
           }
 
           if (ov) {
@@ -2138,9 +2160,9 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
         <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin-top: 2px;" id="metaBannerTitle">Total Campaign Overview</h3>
       </div>
       <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;" id="metaBannerMetrics">
-        <div id="bannerCardSent" style="background: var(--bg-card); border: 2px solid var(--border-subtle); border-radius: 8px; padding: 6px 14px; text-align: center; cursor: pointer; transition: all 0.2s ease;" onclick="setEngagementTab('sent')" title="Click to view all Sent leads with Name and Phone">
-          <div style="font-size: 10px; color: var(--text-muted); font-weight: 700;">📨 META SENT</div>
-          <div style="font-size: 16px; font-weight: 700; color: #fff; font-family: monospace;" id="bannerSent">${totalSent.toLocaleString()}</div>
+        <div id="bannerCardSent" style="background: var(--bg-card); border: 2px solid var(--border-subtle); border-radius: 8px; padding: 6px 14px; text-align: center; cursor: pointer; transition: all 0.2s ease;" onclick="setEngagementTab('sent')" title="Total dispatched leads across all batches (Meta API 17 Oct+: ${totalSent.toLocaleString()})">
+          <div style="font-size: 10px; color: var(--text-muted); font-weight: 700;">📨 TOTAL SENT</div>
+          <div style="font-size: 16px; font-weight: 700; color: #fff; font-family: monospace;" id="bannerSent">${syncedLeadCount.toLocaleString()}</div>
         </div>
         <div id="bannerCardDelivered" style="background: var(--bg-card); border: 2px solid var(--border-subtle); border-radius: 8px; padding: 6px 14px; text-align: center; cursor: pointer; transition: all 0.2s ease;" onclick="setEngagementTab('delivered')" title="Click to view all Delivered leads with Name and Phone">
           <div style="font-size: 10px; color: var(--text-muted); font-weight: 700;">📬 DELIVERED</div>
@@ -2383,8 +2405,9 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
           if (!res.ok) return;
           const payload = await res.json();
           const batches = Array.isArray(payload) ? payload : (payload?.batches || []);
-          cachedBatches = batches;
-          renderDynamicBatchControls(batches);
+          cachedBatches = batches.filter(b => Number(b.count || 0) > 0 || Number(b.sent || 0) > 0);
+          renderDynamicBatchControls(cachedBatches);
+          updateMetaBatchBar();
         } catch (e) {
           console.warn("Could not load dynamic batches:", e);
         }
@@ -2434,46 +2457,65 @@ dashboardRouter.get("/contacts", async (_req: Request, res: Response) => {
       }
 
       function updateMetaBatchBar() {
-        if (!cachedMetaOverview) return;
+        const meta = cachedMetaOverview || {};
+        const totalBatchesDispatched = Array.isArray(cachedBatches) && cachedBatches.length > 0
+          ? cachedBatches.reduce((acc, b) => acc + Math.max(Number(b.count || 0), Number(b.sent || 0)), 0)
+          : 0;
 
-        let sent = cachedMetaOverview.totalSent || 0;
-        let delivered = cachedMetaOverview.totalDelivered || 0;
-        let deliveryRate = cachedMetaOverview.overallDeliveryRatePercent || (sent > 0 ? (delivered / sent * 100).toFixed(1) : 0);
-        let read = cachedMetaOverview.totalRead || 0;
-        let readRate = cachedMetaOverview.overallReadRatePercent || (delivered > 0 ? (read / delivered * 100).toFixed(1) : 0);
-        let clicks = cachedMetaOverview.totalButtonClicks || 0;
-        let replied = cachedMetaOverview.totalReplied || 0;
-        let spend = '₹' + Number(cachedMetaOverview.totalSpent || 0).toFixed(2);
-        let title = 'Total Campaign Overview';
+        let sent = totalBatchesDispatched || meta.totalSent || 0;
+        let delivered = meta.totalDelivered || 0;
+        let deliveryRate = meta.overallDeliveryRatePercent || (sent > 0 ? (delivered / sent * 100).toFixed(1) : 0);
+        let read = meta.totalRead || 0;
+        let readRate = meta.overallReadRatePercent || (delivered > 0 ? (read / delivered * 100).toFixed(1) : 0);
+        let clicks = meta.totalButtonClicks || 0;
+        let replied = meta.totalReplied || 0;
+        let spend = '₹' + Number(meta.totalSpent || 0).toFixed(2);
+        let title = 'Total Campaign Overview' + (meta.totalSent ? ' (Meta API 17 Oct+: ' + Number(meta.totalSent).toLocaleString() + ')' : '');
 
-        if (selectedBatch && Array.isArray(cachedMetaOverview.dailyBreakdown)) {
-          const matched = cachedMetaOverview.dailyBreakdown.find(d => 
-            String(d.batchNumber) === String(selectedBatch) || 
-            d.dateStr === String(selectedBatch) || 
-            d.batchName === String(selectedBatch)
-          );
+        if (selectedBatch) {
+          const matchedBatch = Array.isArray(cachedBatches)
+            ? cachedBatches.find(d =>
+                String(d.batchNumber) === String(selectedBatch) ||
+                d.dateStr === String(selectedBatch) ||
+                d.batchName === String(selectedBatch)
+              )
+            : null;
+          const matchedMeta = Array.isArray(meta.dailyBreakdown)
+            ? meta.dailyBreakdown.find(d =>
+                String(d.batchNumber) === String(selectedBatch) ||
+                d.dateStr === String(selectedBatch) ||
+                d.batchName === String(selectedBatch)
+              )
+            : null;
+          const matched = matchedBatch || matchedMeta;
           if (matched) {
-            sent = matched.sent;
-            delivered = matched.delivered;
-            deliveryRate = matched.deliveryRatePercent;
-            read = matched.read;
-            readRate = matched.readRatePercent;
-            clicks = matched.buttonClicks;
-            replied = matched.replied;
-            spend = '₹' + Number(matched.amountSpent || 0).toFixed(2);
+            sent = Math.max(Number(matchedBatch?.count || 0), Number(matchedBatch?.sent || 0), Number(matchedMeta?.sent || 0));
+            delivered = matchedMeta?.delivered ?? matchedBatch?.delivered ?? 0;
+            deliveryRate = matchedMeta?.deliveryRatePercent ?? matchedBatch?.deliveryRatePercent ?? (sent > 0 ? (delivered / sent * 100).toFixed(1) : 0);
+            read = matchedMeta?.read ?? matchedBatch?.read ?? 0;
+            readRate = matchedMeta?.readRatePercent ?? matchedBatch?.readRatePercent ?? (delivered > 0 ? (read / delivered * 100).toFixed(1) : 0);
+            clicks = matchedMeta?.buttonClicks ?? matchedBatch?.buttonClicks ?? 0;
+            replied = matchedMeta?.replied ?? matchedBatch?.replied ?? 0;
+            spend = '₹' + Number((matchedMeta?.amountSpent ?? matchedBatch?.amountSpent) || 0).toFixed(2);
             title = (matched.batchName || ('Batch ' + selectedBatch)) + ' (' + matched.dateStr + ')';
           }
-        } else if (selectedDate && Array.isArray(cachedMetaOverview.dailyBreakdown)) {
-          const matched = cachedMetaOverview.dailyBreakdown.find(d => d.dateStr === selectedDate);
+        } else if (selectedDate) {
+          const matchedBatch = Array.isArray(cachedBatches)
+            ? cachedBatches.find(d => d.dateStr === selectedDate)
+            : null;
+          const matchedMeta = Array.isArray(meta.dailyBreakdown)
+            ? meta.dailyBreakdown.find(d => d.dateStr === selectedDate)
+            : null;
+          const matched = matchedBatch || matchedMeta;
           if (matched) {
-            sent = matched.sent;
-            delivered = matched.delivered;
-            deliveryRate = matched.deliveryRatePercent;
-            read = matched.read;
-            readRate = matched.readRatePercent;
-            clicks = matched.buttonClicks;
-            replied = matched.replied;
-            spend = '₹' + Number(matched.amountSpent || 0).toFixed(2);
+            sent = Math.max(Number(matchedBatch?.count || 0), Number(matchedBatch?.sent || 0), Number(matchedMeta?.sent || 0));
+            delivered = matchedMeta?.delivered ?? matchedBatch?.delivered ?? 0;
+            deliveryRate = matchedMeta?.deliveryRatePercent ?? matchedBatch?.deliveryRatePercent ?? (sent > 0 ? (delivered / sent * 100).toFixed(1) : 0);
+            read = matchedMeta?.read ?? matchedBatch?.read ?? 0;
+            readRate = matchedMeta?.readRatePercent ?? matchedBatch?.readRatePercent ?? (delivered > 0 ? (read / delivered * 100).toFixed(1) : 0);
+            clicks = matchedMeta?.buttonClicks ?? matchedBatch?.buttonClicks ?? 0;
+            replied = matchedMeta?.replied ?? matchedBatch?.replied ?? 0;
+            spend = '₹' + Number((matchedMeta?.amountSpent ?? matchedBatch?.amountSpent) || 0).toFixed(2);
             title = (matched.batchName || ('Date: ' + selectedDate));
           }
         }

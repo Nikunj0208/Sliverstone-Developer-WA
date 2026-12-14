@@ -2200,14 +2200,15 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     // Historical Batches 1 to 27 (STRICTLY PRESERVED)
     for (const kb of HISTORICAL_BATCH_SCHEDULE) {
       const m = metaMap.get(kb.dateStr);
+      const live = liveMap.get(kb.dateStr);
       const hasContacts = contactMap.has(kb.dateStr);
       const leadCount = contactMap.get(kb.dateStr) || (m ? Number(m.sent_count) : 200);
       const isCompleted = hasContacts || !!m;
 
-      const sent = m ? Number(m.sent_count) : (isCompleted ? leadCount : 0);
-      const delivered = m ? Number(m.delivered_count) : (isCompleted ? Math.round(sent * 0.88) : 0);
-      const read = m ? Number(m.read_count) : (isCompleted ? Math.round(delivered * 0.68) : 0);
-      const replied = m ? Number(m.replied_count) : 0;
+      const sent = Math.max(m ? Number(m.sent_count) : 0, live ? Number(live.sent_count) : 0, isCompleted ? leadCount : 0);
+      const delivered = Math.max(m ? Number(m.delivered_count) : 0, live ? Number(live.delivered_count) : 0);
+      const read = Math.max(m ? Number(m.read_count) : 0, live ? Number(live.read_count) : 0);
+      const replied = Math.max(m ? Number(m.replied_count) : 0, live ? Number(live.replied_count) : 0);
       const clicks = m ? Number(m.button_clicks) : 0;
       const spend = m ? Number(m.amount_spent) : 0;
 
@@ -2220,7 +2221,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         status: isCompleted ? "COMPLETED" : "SCHEDULED",
         sent,
         delivered,
-        deliveryRatePercent: sent > 0 ? Number(((delivered / sent) * 100).toFixed(1)) : 0,
+        deliveryRatePercent: sent > 0 && delivered > 0 ? Number(((delivered / sent) * 100).toFixed(1)) : 0,
         read,
         readRatePercent: delivered > 0 ? Number(((read / delivered) * 100).toFixed(1)) : 0,
         replied,
@@ -2231,9 +2232,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     }
 
     // Dynamic Discovery for Date-Wise Batches (2026-11-01 ONWARDS)
-    // Gather all distinct dates >= 2026-11-01
+    // Gather all distinct dates >= 2026-11-01 that have actual dispatched contacts or Meta sent metrics
     const dateBatchDates = new Set<string>();
-    dateBatchDates.add(todayIstStr); // Always ensure today is present
     for (const [ds, cnt] of contactMap.entries()) {
       if (ds >= "2026-11-01" && cnt > 0) dateBatchDates.add(ds);
     }
