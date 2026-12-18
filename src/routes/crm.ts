@@ -5,6 +5,8 @@ import { realtimeHub } from "../services/realtime-hub.js";
 import { sendText } from "../meta/messages.js";
 import { sendTemplate } from "../meta/templates.js";
 import { env } from "../config/env.js";
+import { setConversationState } from "../flows/conversation-state.js";
+import { analyticsService } from "../services/analytics-service.js";
 
 export const crmRouter = Router();
 
@@ -147,6 +149,8 @@ crmRouter.post("/send-text", async (req: Request, res: Response) => {
     });
 
     try {
+      setConversationState(cleanWaId, "CHAT");
+      await analyticsService.recordEventByWaId(cleanWaId, "HUMAN_HANDOFF", "CRM_AGENT_REPLY").catch(() => {});
       await repo.updateContact(contact.id, {
         last_outbound_at: new Date(),
         last_activity_at: new Date(),

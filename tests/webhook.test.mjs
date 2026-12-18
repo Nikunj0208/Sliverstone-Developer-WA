@@ -4,7 +4,11 @@ import test from "node:test";
 
 import { createApp } from "../dist/src/app.js";
 import { env } from "../dist/src/config/env.js";
-import { shouldTriggerWelcomeAutomation, isQrAutomationMessage } from "../dist/src/routes/webhook.js";
+import {
+  shouldTriggerWelcomeAutomation,
+  isQrAutomationMessage,
+  isWelcomeGreetingOrIntent
+} from "../dist/src/routes/webhook.js";
 import { AnalyticsService } from "../dist/src/services/analytics-service.js";
 import { InMemoryAnalyticsRepository } from "../dist/src/db/repository.js";
 import { parseWebhookEvents } from "../dist/src/webhooks/parser.js";
@@ -281,4 +285,114 @@ test("welcome automation triggers for QR scans, explicit commands, outbound broa
     }),
     { trigger: false, reason: "silent" }
   );
+});
+
+test("in-flow greetings and welcome keywords restart welcome flow except during active human chat", async () => {
+  for (const phrase of [
+    "Hi",
+    "Hii!",
+    "Hello sir",
+    "Hey",
+    "Namaste",
+    "Home",
+    "Back to menu",
+    "Details",
+    "Projects",
+    "Send welcome flow",
+    "Hi i want more details"
+  ]) {
+    assert.equal(isWelcomeGreetingOrIntent(phrase), true, `expected welcome intent for: ${phrase}`);
+  }
+
+  for (const nonGreeting of [
+    "What is the 4 BHK price?",
+    "Can I visit tomorrow at 5pm?",
+    "Yes please call me",
+    "Thanks"
+  ]) {
+    assert.equal(isWelcomeGreetingOrIntent(nonGreeting), false, `expected non-welcome for: ${nonGreeting}`);
+  }
+
+  // Mid-automation flow (e.g. after viewing project plans or project list): greetings restart Welcome
+  for (const msg of ["Hi", "Hii", "Hello!", "Home", "Back", "Details", "Projects"]) {
+    assert.deepEqual(
+      shouldTriggerWelcomeAutomation({
+        text: msg,
+        isFirstInbound: false,
+        hasReceivedWelcome: true,
+        hasOutboundAfterInbound: true,
+        isHumanChatActive: false
+      }),
+      { trigger: true, reason: "in_flow_welcome" }
+    );
+  }
+
+  // During active 1-on-1 human chat (from DB CHAT_REQUESTED / HUMAN_HANDOFF), greetings stay silent
+  // while explicit MENU / START / QR scans still restart automation
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "Hi",
+      isFirstInbound: false,
+      hasReceivedWelcome: true,
+      hasOutboundAfterInbound: true,
+      isHumanChatActive: true
+    }),
+    { trigger: false, reason: "silent" }
+  );
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "Menu",
+      isFirstInbound: false,
+      hasReceivedWelcome: true,
+      hasOutboundAfterInbound: true,
+      isHumanChatActive: true
+    }),
+    { trigger: true, reason: "explicit_command" }
+  );
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "Hello Silverstone Developers! I want to explore your projects.",
+      isFirstInbound: false,
+      hasReceivedWelcome: true,
+      hasOutboundAfterInbound: true,
+      isHumanChatActive: true
+    }),
+    { trigger: true, reason: "qr_code" }
+  );
+
+  // Verify AnalyticsService persists isHumanChatActive accurately across event transitions
+  const repo = new InMemoryAnalyticsRepository();
+  const service = new AnalyticsService(() => repo);
+  await service.recordInboundMessage({
+    waId: "919900001111",
+    messageId: "wamid.m1",
+    type: "TEXT",
+    text: "Hi"
+  });
+  await service.recordEventByWaId("919900001111", "VIEW_PROJECTS_CLICKED");
+  const midFlow = await service.recordInboundMessage({
+    waId: "919900001111",
+    messageId: "wamid.m2",
+    type: "TEXT",
+    text: "Hi"
+  });
+  assert.equal(midFlow.isHumanChatActive, false);
+
+  await service.recordEventByWaId("919900001111", "HUMAN_HANDOFF", "CRM_AGENT_REPLY");
+  const inHumanChat = await service.recordInboundMessage({
+    waId: "919900001111",
+    messageId: "wamid.m3",
+    type: "TEXT",
+    text: "Hi"
+  });
+  assert.equal(inHumanChat.isHumanChatActive, true);
+
+  await service.recordEventByWaId("919900001111", "MAIN_MENU_VIEWED");
+  const backInBot = await service.recordInboundMessage({
+    waId: "919900001111",
+    messageId: "wamid.m4",
+    type: "TEXT",
+    text: "Hello"
+  });
+  assert.equal(backInBot.isHumanChatActive, false);
 });

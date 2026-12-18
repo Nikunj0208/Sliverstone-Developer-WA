@@ -5,7 +5,7 @@ import { routeButtonAction } from "../flows/actions.js";
 import { enqueueConversationAction } from "../flows/conversation-queue.js";
 import { getConversationState } from "../flows/conversation-state.js";
 import { projectIdFromTrigger, sendProjectDetails } from "../flows/projects.js";
-import { continueSiteVisitBooking } from "../flows/site-visit.js";
+import { clearSiteVisitBooking, continueSiteVisitBooking } from "../flows/site-visit.js";
 import { acceptIncomingMessage } from "../webhooks/dedupe.js";
 import { sendWelcomeFlow } from "../flows/welcome.js";
 import { parseWebhookEvents } from "../webhooks/parser.js";
@@ -23,6 +23,84 @@ const EXPLICIT_WELCOME_COMMANDS = new Set([
   "RESTART"
 ]);
 
+const EXPLICIT_FORM_ESCAPE_COMMANDS = new Set([
+  "MENU",
+  "START",
+  "MAIN MENU",
+  "WELCOME",
+  "RESTART"
+]);
+
+const WELCOME_GREETING_PHRASES = new Set([
+  "hi",
+  "hey",
+  "hello",
+  "hlo",
+  "helo",
+  "hlw",
+  "hy",
+  "namaste",
+  "namaskar",
+  "gm",
+  "good morning",
+  "good afternoon",
+  "good evening",
+  "home",
+  "home menu",
+  "back",
+  "go back",
+  "back to menu",
+  "back to main menu",
+  "main",
+  "main menu",
+  "menu",
+  "start",
+  "start again",
+  "welcome",
+  "welcome flow",
+  "welcome message",
+  "details",
+  "detail",
+  "more details",
+  "more detail",
+  "view details",
+  "view detail",
+  "info",
+  "more info",
+  "information",
+  "projects",
+  "project",
+  "all projects",
+  "view projects",
+  "show projects",
+  "explore",
+  "explore projects",
+  "brochure",
+  "plans",
+  "plan",
+  "floor plan",
+  "floor plans",
+  "location",
+  "help",
+  "restart",
+  "reset"
+]);
+
+const WELCOME_INTENT_SUBSTRINGS = [
+  "welcome flow",
+  "welcome message",
+  "main menu",
+  "back to menu",
+  "more details",
+  "view details",
+  "view projects",
+  "show projects",
+  "explore projects",
+  "start again",
+  "first flow",
+  "send welcome"
+];
+
 /** Detects messages sent by scanning Silverstone's WhatsApp QR deep link or referral payload. */
 export function isQrAutomationMessage(text: string, hasReferral?: boolean): boolean {
   if (hasReferral) {
@@ -36,9 +114,50 @@ export function isQrAutomationMessage(text: string, hasReferral?: boolean): bool
 }
 
 /**
+ * Detects greetings and welcome-navigation messages (e.g. "Hi", "Hello", "Menu",
+ * "Details", "Projects", "Back", "Home") that should launch/restart the welcome flow
+ * during the automation flow without hijacking specific questions or 1-on-1 agent chats.
+ */
+export function isWelcomeGreetingOrIntent(text: string): boolean {
+  const cleaned = text
+    .trim()
+    .replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+  if (!cleaned) {
+    return false;
+  }
+
+  if (WELCOME_GREETING_PHRASES.has(cleaned)) {
+    return true;
+  }
+
+  if (/^(hi+|hy+|hey+|hlo+|helo+|hello+|hlw+)(\s+(sir|team|there|bro|dear|silverstone))?$/i.test(cleaned)) {
+    return true;
+  }
+
+  if (
+    /^(hi+|hy+|hey+|hlo+|helo+|hello+)[\s,]+(send|show|share|give|want|need)?\s*(me\s+|i\s+want\s+)?(more\s+)?(details?|info|menu|main menu|projects?|welcome(\s+flow)?|brochure|plans?|location|start)$/i.test(
+      cleaned
+    )
+  ) {
+    return true;
+  }
+
+  const wordCount = cleaned.split(" ").length;
+  if (wordCount <= 7 && WELCOME_INTENT_SUBSTRINGS.some((phrase) => cleaned.includes(phrase))) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Decides whether an inbound free-text message should launch the welcome automation.
- * Triggers on QR scans, explicit welcome/menu commands, any user's first inbound reply
- * (including broadcast/outbound recipients), or prior silenced inquiries with no reply yet.
+ * Triggers on QR scans, explicit menu/welcome commands, first inbound replies (including
+ * broadcast recipients), previously silenced retries, or mid-flow greetings/welcome intents,
+ * while staying silent during active 1-on-1 human agent chats.
  */
 export function shouldTriggerWelcomeAutomation(params: {
   text: string;
@@ -47,9 +166,10 @@ export function shouldTriggerWelcomeAutomation(params: {
   hasReceivedWelcome?: boolean;
   hasOutboundAfterInbound?: boolean;
   conversationState?: string;
+  isHumanChatActive?: boolean;
 }): {
   trigger: boolean;
-  reason: "qr_code" | "explicit_command" | "first_inbound" | "unanswered_welcome" | "silent";
+  reason: "qr_code" | "explicit_command" | "first_inbound" | "unanswered_welcome" | "in_flow_welcome" | "silent";
 } {
   if (isQrAutomationMessage(params.text, params.hasReferral)) {
     return { trigger: true, reason: "qr_code" };
@@ -60,7 +180,7 @@ export function shouldTriggerWelcomeAutomation(params: {
     return { trigger: true, reason: "explicit_command" };
   }
 
-  if (params.conversationState === "CHAT" || params.conversationState === "CALL") {
+  if (params.isHumanChatActive || params.conversationState === "CHAT") {
     return { trigger: false, reason: "silent" };
   }
 
@@ -70,6 +190,10 @@ export function shouldTriggerWelcomeAutomation(params: {
 
   if (!params.hasReceivedWelcome && !params.hasOutboundAfterInbound) {
     return { trigger: true, reason: "unanswered_welcome" };
+  }
+
+  if (isWelcomeGreetingOrIntent(params.text)) {
+    return { trigger: true, reason: "in_flow_welcome" };
   }
 
   return { trigger: false, reason: "silent" };
@@ -173,6 +297,13 @@ webhookRouter.post("/webhook", async (request, response) => {
             continue;
           }
 
+          const escapeBooking =
+            isQrAutomationMessage(event.text, event.hasReferral) ||
+            EXPLICIT_FORM_ESCAPE_COMMANDS.has(trimmedText.replace(/\s+/g, " "));
+          if (escapeBooking) {
+            clearSiteVisitBooking(event.waId);
+          }
+
           try {
             if (await enqueueConversationAction(event.waId, () => continueSiteVisitBooking(event.waId, event.text))) {
               continue;
@@ -207,7 +338,8 @@ webhookRouter.post("/webhook", async (request, response) => {
               isFirstInbound: inboundData?.isFirstInbound,
               hasReceivedWelcome: inboundData?.hasReceivedWelcome,
               hasOutboundAfterInbound: inboundData?.hasOutboundAfterInbound,
-              conversationState: getConversationState(event.waId)?.state
+              conversationState: getConversationState(event.waId)?.state,
+              isHumanChatActive: inboundData?.isHumanChatActive
             });
 
             if (decision.trigger) {

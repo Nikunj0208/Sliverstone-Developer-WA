@@ -121,6 +121,10 @@ export function getSiteVisitBooking(to: string): SiteVisitBooking | undefined {
   return booking ? { ...booking } : undefined;
 }
 
+export function clearSiteVisitBooking(to: string): void {
+  bookings.delete(to);
+}
+
 function promptForStep(step: BookingStep): string {
   switch (step) {
     case "name":

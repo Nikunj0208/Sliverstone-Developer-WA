@@ -149,6 +149,7 @@ export class AnalyticsService {
     hasPriorOutbound: boolean;
     hasReceivedWelcome: boolean;
     hasOutboundAfterInbound: boolean;
+    isHumanChatActive: boolean;
     priorInboundCount: number;
   }> {
     const repo = this.repo();
@@ -167,6 +168,7 @@ export class AnalyticsService {
         hasPriorOutbound: false,
         hasReceivedWelcome: true,
         hasOutboundAfterInbound: true,
+        isHumanChatActive: false,
         priorInboundCount: 1
       };
     }
@@ -193,11 +195,36 @@ export class AnalyticsService {
         return Number.isFinite(ts) && ts >= earliestInboundMs;
       });
 
-    // Check if welcome flow or main menu was ever delivered to this contact previously
+    // Check if welcome flow or main menu was ever delivered to this contact previously,
+    // and whether the latest mode-setting event is human agent chat vs automation flow.
     const existingEvents = await repo.listConversationEventsByContact(contact.id);
     const hasReceivedWelcome = existingEvents.some(
       (e) => e.event_type === "MAIN_MENU_VIEWED" || e.event_type === "WELCOME_SENT"
     );
+    const HUMAN_CHAT_EVENTS = new Set(["CHAT_REQUESTED", "HUMAN_HANDOFF"]);
+    const AUTOMATION_FLOW_EVENTS = new Set([
+      "MAIN_MENU_VIEWED",
+      "WELCOME_SENT",
+      "VIEW_PROJECTS_CLICKED",
+      "PROJECT_SELECTED",
+      "BROCHURE_REQUESTED",
+      "BROCHURE_SENT",
+      "PLANS_REQUESTED",
+      "SQFT_SELECTED",
+      "BHK_SELECTED",
+      "PLAN_SENT",
+      "CALL_REQUESTED",
+      "SITE_VISIT_REQUESTED",
+      "CONVERSATION_CLOSED"
+    ]);
+    let isHumanChatActive = false;
+    for (const ev of existingEvents) {
+      if (HUMAN_CHAT_EVENTS.has(ev.event_type)) {
+        isHumanChatActive = true;
+      } else if (AUTOMATION_FLOW_EVENTS.has(ev.event_type)) {
+        isHumanChatActive = false;
+      }
+    }
 
     const createdAt = input.timestamp ? new Date(input.timestamp * 1000) : new Date();
 
@@ -287,6 +314,7 @@ export class AnalyticsService {
       hasPriorOutbound,
       hasReceivedWelcome,
       hasOutboundAfterInbound,
+      isHumanChatActive,
       priorInboundCount: priorInbound.length
     };
   }
