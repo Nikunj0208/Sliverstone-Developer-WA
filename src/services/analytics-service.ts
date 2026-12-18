@@ -30,6 +30,7 @@ export interface InboundMessageEventInput {
   rowId?: string;
   timestamp?: number;
   profileName?: string;
+  leadSource?: string;
 }
 
 export interface StatusWebhookInput {
@@ -72,7 +73,7 @@ export class AnalyticsService {
    * 4. If not found, safely create contact
    * 5. Does not invent consent (consent_status remains null unless explicitly provided)
    */
-  async resolveContact(waId: string, profileName?: string): Promise<Contact> {
+  async resolveContact(waId: string, profileName?: string, leadSource?: string): Promise<Contact> {
     const repo = this.repo();
     let existing = await repo.findContactByWaId(waId);
     if (!existing) {
@@ -99,6 +100,7 @@ export class AnalyticsService {
       wa_id: waId,
       phone,
       name: profileName?.trim() || null,
+      ...(leadSource ? { lead_source: leadSource } : {}),
       consent_status: null, // Do not invent consent
       opt_in_source: null,
       opt_in_at: null,
@@ -146,6 +148,7 @@ export class AnalyticsService {
     isFirstInbound: boolean;
     hasPriorOutbound: boolean;
     hasReceivedWelcome: boolean;
+    hasOutboundAfterInbound: boolean;
     priorInboundCount: number;
   }> {
     const repo = this.repo();
@@ -163,11 +166,12 @@ export class AnalyticsService {
         isFirstInbound: false,
         hasPriorOutbound: false,
         hasReceivedWelcome: true,
+        hasOutboundAfterInbound: true,
         priorInboundCount: 1
       };
     }
 
-    const contact = await this.resolveContact(input.waId, input.profileName);
+    const contact = await this.resolveContact(input.waId, input.profileName, input.leadSource);
     const conversation = await this.getOrCreateConversation(contact.id);
 
     // Inspect prior message history to differentiate first-time inquiries from ongoing human chat
@@ -178,6 +182,16 @@ export class AnalyticsService {
     const priorOutbound = existingMessages.filter((m) => m.direction === "outbound");
     const isFirstInbound = priorInbound.length === 0;
     const hasPriorOutbound = priorOutbound.length > 0;
+    const earliestInboundMs = priorInbound.reduce((min, m) => {
+      const ts = m.created_at ? new Date(m.created_at).getTime() : Number.POSITIVE_INFINITY;
+      return Number.isFinite(ts) && ts < min ? ts : min;
+    }, Number.POSITIVE_INFINITY);
+    const hasOutboundAfterInbound =
+      priorInbound.length > 0 &&
+      priorOutbound.some((m) => {
+        const ts = m.created_at ? new Date(m.created_at).getTime() : 0;
+        return Number.isFinite(ts) && ts >= earliestInboundMs;
+      });
 
     // Check if welcome flow or main menu was ever delivered to this contact previously
     const existingEvents = await repo.listConversationEventsByContact(contact.id);
@@ -272,6 +286,7 @@ export class AnalyticsService {
       isFirstInbound,
       hasPriorOutbound,
       hasReceivedWelcome,
+      hasOutboundAfterInbound,
       priorInboundCount: priorInbound.length
     };
   }

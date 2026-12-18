@@ -4,6 +4,9 @@ import test from "node:test";
 
 import { createApp } from "../dist/src/app.js";
 import { env } from "../dist/src/config/env.js";
+import { shouldTriggerWelcomeAutomation, isQrAutomationMessage } from "../dist/src/routes/webhook.js";
+import { AnalyticsService } from "../dist/src/services/analytics-service.js";
+import { InMemoryAnalyticsRepository } from "../dist/src/db/repository.js";
 import { parseWebhookEvents } from "../dist/src/webhooks/parser.js";
 
 async function withServer(run) {
@@ -142,4 +145,140 @@ test("POST /webhook parses an interactive list reply", async () => {
 
     assert.equal(response.status, 200);
   });
+});
+
+test("parseWebhookEvents captures QR referral metadata and stickers without breaking plain text", () => {
+  const qrPayload = webhookPayload({
+    id: "msg-qr",
+    from: "919825499951",
+    type: "text",
+    text: { body: "Hello Silverstone Developers! I want to explore your projects." },
+    referral: { source_url: "https://wa.me/message/BXLQJCMWGVWKF1", source_type: "post" }
+  });
+  assert.deepEqual(parseWebhookEvents(qrPayload), [
+    {
+      type: "TEXT",
+      waId: "919825499951",
+      messageId: "msg-qr",
+      text: "Hello Silverstone Developers! I want to explore your projects.",
+      hasReferral: true
+    }
+  ]);
+
+  const stickerPayload = webhookPayload({
+    id: "msg-sticker",
+    from: "919913078649",
+    type: "sticker",
+    sticker: { id: "sticker-123" }
+  });
+  assert.deepEqual(parseWebhookEvents(stickerPayload), [
+    {
+      type: "TEXT",
+      waId: "919913078649",
+      messageId: "msg-sticker",
+      text: "[Sticker]"
+    }
+  ]);
+});
+
+test("welcome automation triggers for QR scans, explicit commands, outbound broadcast first replies, and unwelcomed retries", async () => {
+  assert.equal(
+    isQrAutomationMessage("Hello Silverstone Developers! I want to explore your projects."),
+    true
+  );
+
+  // QR scan triggers even if contact already received welcome or chatted before
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "Hello Silverstone Developers! I want to explore your projects.",
+      isFirstInbound: false,
+      hasReceivedWelcome: true,
+      hasOutboundAfterInbound: true,
+      conversationState: "CHAT"
+    }),
+    { trigger: true, reason: "qr_code" }
+  );
+
+  // Referral triggers QR automation even with custom text
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "Custom message",
+      hasReferral: true,
+      isFirstInbound: false,
+      hasReceivedWelcome: true
+    }),
+    { trigger: true, reason: "qr_code" }
+  );
+
+  // Explicit commands including typed "More Details" always trigger
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "More Details",
+      isFirstInbound: false,
+      hasReceivedWelcome: true,
+      hasOutboundAfterInbound: true
+    }),
+    { trigger: true, reason: "explicit_command" }
+  );
+
+  // First inbound reply after outbound broadcast triggers on ANY message
+  const repo = new InMemoryAnalyticsRepository();
+  const service = new AnalyticsService(() => repo);
+  await service.trackOutboundMessage({
+    to: "919825499951",
+    waMessageId: "wamid.outbound_broadcast_1",
+    messageType: "template",
+    templateName: "silverstone_invitation"
+  });
+  const firstReply = await service.recordInboundMessage({
+    waId: "919825499951",
+    messageId: "wamid.inbound_1",
+    type: "TEXT",
+    text: "Hi"
+  });
+  assert.equal(firstReply.isFirstInbound, true);
+  assert.equal(firstReply.hasPriorOutbound, true);
+  assert.equal(firstReply.hasReceivedWelcome, false);
+  assert.equal(firstReply.hasOutboundAfterInbound, false);
+
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "Hi",
+      isFirstInbound: firstReply.isFirstInbound,
+      hasReceivedWelcome: firstReply.hasReceivedWelcome,
+      hasOutboundAfterInbound: firstReply.hasOutboundAfterInbound
+    }),
+    { trigger: true, reason: "first_inbound" }
+  );
+
+  // Previously silenced retry with no outbound reply yet still recovers and triggers welcome
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "Hi",
+      isFirstInbound: false,
+      hasReceivedWelcome: false,
+      hasOutboundAfterInbound: false
+    }),
+    { trigger: true, reason: "unanswered_welcome" }
+  );
+
+  // Ongoing 1-on-1 agent chat stays silent for arbitrary follow-up text
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "What is the 4 BHK price?",
+      isFirstInbound: false,
+      hasReceivedWelcome: true,
+      hasOutboundAfterInbound: true
+    }),
+    { trigger: false, reason: "silent" }
+  );
+  assert.deepEqual(
+    shouldTriggerWelcomeAutomation({
+      text: "Call me tomorrow",
+      isFirstInbound: true,
+      hasReceivedWelcome: false,
+      conversationState: "CHAT"
+    }),
+    { trigger: false, reason: "silent" }
+  );
 });

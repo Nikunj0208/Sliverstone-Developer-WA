@@ -4,6 +4,7 @@ export type NormalizedWebhookEvent =
       waId: string;
       messageId: string;
       text: string;
+      hasReferral?: boolean;
       from?: string;
       timestamp?: number;
       profileName?: string;
@@ -98,15 +99,21 @@ function parseMessages(value: RecordValue, events: NormalizedWebhookEvent[]): vo
           : undefined;
     const timestamp = parsedTs !== undefined && !isNaN(parsedTs) ? parsedTs : undefined;
 
-    const extra: { from?: string; timestamp?: number; profileName?: string } = {};
+    const extra: { from?: string; timestamp?: number; profileName?: string; hasReferral?: boolean } = {};
     if (timestamp !== undefined) extra.timestamp = timestamp;
     if (profileName) extra.profileName = profileName;
+    if (isRecord(message.referral)) extra.hasReferral = true;
 
     if (message.type === "text" && isRecord(message.text)) {
       const text = stringValue(message.text.body);
       if (text) {
         events.push({ type: "TEXT", waId, messageId, text, ...extra });
       }
+      continue;
+    }
+
+    if (message.type === "sticker" && isRecord(message.sticker)) {
+      events.push({ type: "TEXT", waId, messageId, text: "[Sticker]", ...extra });
       continue;
     }
 

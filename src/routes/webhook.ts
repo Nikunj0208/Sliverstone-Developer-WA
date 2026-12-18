@@ -3,6 +3,7 @@ import { Router, type Request } from "express";
 import { env } from "../config/env.js";
 import { routeButtonAction } from "../flows/actions.js";
 import { enqueueConversationAction } from "../flows/conversation-queue.js";
+import { getConversationState } from "../flows/conversation-state.js";
 import { projectIdFromTrigger, sendProjectDetails } from "../flows/projects.js";
 import { continueSiteVisitBooking } from "../flows/site-visit.js";
 import { acceptIncomingMessage } from "../webhooks/dedupe.js";
@@ -10,6 +11,69 @@ import { sendWelcomeFlow } from "../flows/welcome.js";
 import { parseWebhookEvents } from "../webhooks/parser.js";
 import { isValidWebhookSignature } from "../webhooks/signature.js";
 import { analyticsService } from "../services/analytics-service.js";
+
+const EXPLICIT_WELCOME_COMMANDS = new Set([
+  "MENU",
+  "START",
+  "MAIN MENU",
+  "HELP",
+  "MORE DETAILS",
+  "VIEW DETAILS",
+  "WELCOME",
+  "RESTART"
+]);
+
+/** Detects messages sent by scanning Silverstone's WhatsApp QR deep link or referral payload. */
+export function isQrAutomationMessage(text: string, hasReferral?: boolean): boolean {
+  if (hasReferral) {
+    return true;
+  }
+  const normalized = text.trim().replace(/\s+/g, " ").toUpperCase();
+  if (!normalized) {
+    return false;
+  }
+  return normalized.includes("SILVERSTONE DEVELOPERS") && normalized.includes("EXPLORE YOUR PROJECTS");
+}
+
+/**
+ * Decides whether an inbound free-text message should launch the welcome automation.
+ * Triggers on QR scans, explicit welcome/menu commands, any user's first inbound reply
+ * (including broadcast/outbound recipients), or prior silenced inquiries with no reply yet.
+ */
+export function shouldTriggerWelcomeAutomation(params: {
+  text: string;
+  hasReferral?: boolean;
+  isFirstInbound?: boolean;
+  hasReceivedWelcome?: boolean;
+  hasOutboundAfterInbound?: boolean;
+  conversationState?: string;
+}): {
+  trigger: boolean;
+  reason: "qr_code" | "explicit_command" | "first_inbound" | "unanswered_welcome" | "silent";
+} {
+  if (isQrAutomationMessage(params.text, params.hasReferral)) {
+    return { trigger: true, reason: "qr_code" };
+  }
+
+  const normalized = params.text.trim().replace(/\s+/g, " ").toUpperCase();
+  if (EXPLICIT_WELCOME_COMMANDS.has(normalized)) {
+    return { trigger: true, reason: "explicit_command" };
+  }
+
+  if (params.conversationState === "CHAT" || params.conversationState === "CALL") {
+    return { trigger: false, reason: "silent" };
+  }
+
+  if (params.isFirstInbound && !params.hasReceivedWelcome) {
+    return { trigger: true, reason: "first_inbound" };
+  }
+
+  if (!params.hasReceivedWelcome && !params.hasOutboundAfterInbound) {
+    return { trigger: true, reason: "unanswered_welcome" };
+  }
+
+  return { trigger: false, reason: "silent" };
+}
 
 export const webhookRouter = Router();
 
@@ -74,6 +138,8 @@ webhookRouter.post("/webhook", async (request, response) => {
 
         let inboundData: Awaited<ReturnType<typeof analyticsService.recordInboundMessage>> | undefined;
         try {
+          const isQrLead =
+            event.type === "TEXT" && isQrAutomationMessage(event.text, event.hasReferral);
           inboundData = await analyticsService.recordInboundMessage({
             waId: event.waId,
             from: event.from || event.waId,
@@ -83,7 +149,8 @@ webhookRouter.post("/webhook", async (request, response) => {
             buttonId: event.type === "BUTTON_REPLY" ? event.buttonId : undefined,
             rowId: event.type === "LIST_REPLY" ? event.rowId : undefined,
             timestamp: event.timestamp,
-            profileName: event.profileName
+            profileName: event.profileName,
+            ...(isQrLead ? { leadSource: "inbound_qr" } : {})
           });
         } catch (err) {
           console.error("Failed to record inbound message", err);
@@ -103,6 +170,7 @@ webhookRouter.post("/webhook", async (request, response) => {
             if (inboundData) {
               await analyticsService.recordOptOut(inboundData.contact.id, inboundData.conversation.id);
             }
+            continue;
           }
 
           try {
@@ -133,22 +201,18 @@ webhookRouter.post("/webhook", async (request, response) => {
               console.error("Project details flow failed", message);
             }
           } else {
-            // Automation Rule:
-            // ONLY trigger automated welcome flow in two explicit cases:
-            // 1. User explicitly types a navigation command: MENU, START, MAIN MENU, HELP
-            // 2. User is an organic first-time inbound lead (never messaged before, no prior outbound campaign, no prior welcome flow)
-            //
-            // FOR ALL OTHER TEXT MESSAGES (e.g. asking for price, details, location, chatting):
-            // The bot remains COMPLETELY SILENT to allow natural 1-on-1 human conversations via CRM / Meta Business Suite!
-            const isExplicitMenuCommand = ["MENU", "START", "MAIN MENU", "HELP"].includes(trimmedText);
-            const isOrganicFirstInbound =
-              Boolean(inboundData?.isFirstInbound) &&
-              !inboundData?.hasPriorOutbound &&
-              !inboundData?.hasReceivedWelcome;
+            const decision = shouldTriggerWelcomeAutomation({
+              text: event.text,
+              hasReferral: event.hasReferral,
+              isFirstInbound: inboundData?.isFirstInbound,
+              hasReceivedWelcome: inboundData?.hasReceivedWelcome,
+              hasOutboundAfterInbound: inboundData?.hasOutboundAfterInbound,
+              conversationState: getConversationState(event.waId)?.state
+            });
 
-            if (isExplicitMenuCommand || isOrganicFirstInbound) {
+            if (decision.trigger) {
               console.info(
-                `[FLOW] TRIGGERING WELCOME AUTOMATION (explicitCommand=${isExplicitMenuCommand}, isFirstInbound=${isOrganicFirstInbound}) for ${event.waId}`
+                `[FLOW] TRIGGERING WELCOME AUTOMATION (reason=${decision.reason}) for ${event.waId}`
               );
               if (inboundData) {
                 await analyticsService.recordConversationEvent(
